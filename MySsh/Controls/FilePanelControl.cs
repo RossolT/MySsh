@@ -171,7 +171,7 @@ public sealed class FilePanelControl : UserControl
         };
     }
 
-    public void SetEntries(string path, IEnumerable<FileEntryItem> entries)
+    public void SetEntries(string path, IEnumerable<FileEntryItem> entries, string? selectEntryName = null)
     {
         CurrentPath = path;
         _pathBox.Text = path;
@@ -186,7 +186,45 @@ public sealed class FilePanelControl : UserControl
                 _grid.Rows[i].DefaultCellStyle.ForeColor = Theme.AccentHover;
         }
 
+        if (!string.IsNullOrEmpty(selectEntryName))
+            SelectEntryByName(selectEntryName);
+
         SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SelectEntryByName(string entryName)
+    {
+        int targetIndex = -1;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (!_items[i].IsParentLink &&
+                string.Equals(_items[i].Name, entryName, StringComparison.OrdinalIgnoreCase))
+            {
+                targetIndex = i;
+                if (_items[i].IsDirectory)
+                    break;
+            }
+        }
+
+        if (targetIndex < 0 || targetIndex >= _grid.Rows.Count)
+            return;
+
+        _grid.ClearSelection();
+        _grid.Rows[targetIndex].Selected = true;
+
+        var firstVisibleCol = _grid.Columns.GetFirstColumn(DataGridViewElementStates.Visible);
+        if (firstVisibleCol is not null)
+            _grid.CurrentCell = _grid.Rows[targetIndex].Cells[firstVisibleCol.Index];
+
+        int displayedCount = _grid.DisplayedRowCount(false);
+        if (displayedCount > 0)
+        {
+            int firstDisplayed = _grid.FirstDisplayedScrollingRowIndex;
+            if (targetIndex < firstDisplayed || targetIndex >= firstDisplayed + displayedCount)
+            {
+                _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, targetIndex - displayedCount / 2);
+            }
+        }
     }
 
     public IReadOnlyList<FileEntryItem> SelectedEntries =>

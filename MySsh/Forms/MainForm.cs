@@ -6,6 +6,7 @@ namespace MySsh.Forms;
 public sealed class MainForm : Form
 {
     private readonly TabControl _tabs = new();
+    private readonly Dictionary<TabPage, TabPage> _returnTabs = [];
 
     public MainForm()
     {
@@ -60,6 +61,10 @@ public sealed class MainForm : Form
     /// <summary>Открыть вкладку сессии или редактора.</summary>
     public void AddSessionTab(TabPage page)
     {
+        TabPage? previousTab = page.Tag as TabPage ?? _tabs.SelectedTab;
+        if (previousTab is not null && previousTab != page)
+            _returnTabs[page] = previousTab;
+
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
     }
@@ -137,11 +142,17 @@ public sealed class MainForm : Form
     {
         var page = _tabs.TabPages[index];
 
+        _returnTabs.TryGetValue(page, out TabPage? returnTab);
+        _returnTabs.Remove(page);
+
         if (page.Controls.Count > 0 && page.Controls[0] is IDisposable disposable)
             disposable.Dispose();
 
         _tabs.TabPages.Remove(page);
         page.Dispose();
+
+        if (returnTab is not null && !returnTab.IsDisposed && _tabs.TabPages.Contains(returnTab))
+            _tabs.SelectedTab = returnTab;
     }
 
     private static Rectangle CloseButtonRect(Rectangle tab)

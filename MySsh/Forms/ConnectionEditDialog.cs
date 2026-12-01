@@ -21,76 +21,109 @@ public sealed class ConnectionEditDialog : Form
     {
         Profile = existing?.Clone() ?? new ConnectionProfile();
 
+        AutoScaleMode = AutoScaleMode.Font;
         Text = existing is null ? "Новое подключение" : "Изменение подключения";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(440, 415);
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
         Font = new Font("Segoe UI", 10f);
 
+        const int padX = 16;
+        const int fieldWidth = 408;
         int y = 14;
 
-        AddLabel("Название подключения", ref y);
+        AddLabel("Название подключения", padX, ref y);
         StyleInput(_name);
         _name.Text = Profile.Name;
-        Place(_name, ref y);
+        Place(_name, padX, fieldWidth, ref y);
 
-        AddLabel("Хост", ref y);
+        AddLabel("Хост", padX, ref y);
         StyleInput(_host);
         _host.Text = Profile.Host;
-        Place(_host, ref y);
+        Place(_host, padX, fieldWidth, ref y);
 
-        AddLabel("Порт", ref y);
+        AddLabel("Порт", padX, ref y);
         _port.Minimum = 1;
         _port.Maximum = 65535;
         _port.Value = Profile.Port <= 0 ? 22 : Profile.Port;
         _port.BackColor = Theme.InputBack;
         _port.ForeColor = Theme.TextPrimary;
         _port.BorderStyle = BorderStyle.FixedSingle;
-        Place(_port, ref y);
+        Place(_port, padX, fieldWidth, ref y);
 
-        AddLabel("Логин", ref y);
+        AddLabel("Логин", padX, ref y);
         StyleInput(_login);
         _login.Text = Profile.Login;
-        Place(_login, ref y);
+        Place(_login, padX, fieldWidth, ref y);
 
-        AddLabel("Пароль", ref y);
+        AddLabel("Пароль", padX, ref y);
         StyleInput(_password);
         _password.UseSystemPasswordChar = true;
         _password.Text = SecretProtector.Unprotect(Profile.ProtectedPassword);
-        Place(_password, ref y);
+        Place(_password, padX, fieldWidth, ref y);
 
         _showPassword.Text = "Показать пароль";
         _showPassword.ForeColor = Theme.TextMuted;
         _showPassword.AutoSize = true;
-        _showPassword.Location = new Point(16, y);
+        _showPassword.Location = new Point(padX, y);
         _showPassword.CheckedChanged += (_, _) =>
             _password.UseSystemPasswordChar = !_showPassword.Checked;
         Controls.Add(_showPassword);
-        y += 28;
+        y += _showPassword.GetPreferredSize(Size.Empty).Height + 10;
+
+        _kindSsh.ForeColor = Theme.TextPrimary;
+        _kindSftp.ForeColor = Theme.TextPrimary;
+        _kindSsh.Margin = new Padding(0, 0, 20, 0);
+        _kindSftp.Margin = new Padding(0);
+        _kindSsh.Checked = Profile.Kind != ConnectionKind.Sftp;
+        _kindSftp.Checked = Profile.Kind == ConnectionKind.Sftp;
+
+        int radioTop = Math.Max(22, _showPassword.Font.Height + 10);
+        int radioHeight = Math.Max(
+            _kindSsh.GetPreferredSize(Size.Empty).Height,
+            _kindSftp.GetPreferredSize(Size.Empty).Height);
+        int groupHeight = radioTop + radioHeight + 14;
 
         var kindGroup = new GroupBox
         {
             Text = "Тип подключения",
             ForeColor = Theme.TextMuted,
-            Location = new Point(16, y),
-            Size = new Size(ClientSize.Width - 32, 56)
+            Location = new Point(padX, y),
+            Size = new Size(fieldWidth, groupHeight)
         };
-        _kindSsh.Location = new Point(14, 24);
-        _kindSsh.ForeColor = Theme.TextPrimary;
-        _kindSftp.Location = new Point(185, 24);
-        _kindSftp.ForeColor = Theme.TextPrimary;
 
-        _kindSsh.Checked = Profile.Kind != ConnectionKind.Sftp;
-        _kindSftp.Checked = Profile.Kind == ConnectionKind.Sftp;
+        var kindFlow = new FlowLayoutPanel
+        {
+            Location = new Point(14, radioTop),
+            Size = new Size(fieldWidth - 28, radioHeight + 4),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent
+        };
+        kindFlow.Controls.Add(_kindSsh);
+        kindFlow.Controls.Add(_kindSftp);
 
-        kindGroup.Controls.Add(_kindSsh);
-        kindGroup.Controls.Add(_kindSftp);
+        kindGroup.Controls.Add(kindFlow);
         Controls.Add(kindGroup);
-        y += 68;
+        y += groupHeight + 14;
+
+        const int btnWidth = 104;
+        const int cancelWidth = 96;
+        const int btnGap = 8;
+        int btnHeight = Math.Max(32, Font.Height + 12);
+        int rightEdge = padX + fieldWidth;
+
+        var cancel = new FlatButton
+        {
+            Text = "Отмена",
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(rightEdge - cancelWidth, y),
+            Width = cancelWidth,
+            Height = btnHeight
+        };
 
         var ok = new FlatButton
         {
@@ -98,25 +131,18 @@ public sealed class ConnectionEditDialog : Form
             NormalColor = Theme.Accent,
             HoverColor = Theme.AccentHover,
             DialogResult = DialogResult.OK,
-            Location = new Point(ClientSize.Width - 224, y),
-            Width = 104,
-            Height = 32
+            Location = new Point(cancel.Left - btnGap - btnWidth, y),
+            Width = btnWidth,
+            Height = btnHeight
         };
         ok.Click += OnSaveClick;
-
-        var cancel = new FlatButton
-        {
-            Text = "Отмена",
-            DialogResult = DialogResult.Cancel,
-            Location = new Point(ClientSize.Width - 112, y),
-            Width = 96,
-            Height = 32
-        };
 
         Controls.Add(ok);
         Controls.Add(cancel);
         AcceptButton = ok;
         CancelButton = cancel;
+
+        ClientSize = new Size(padX * 2 + fieldWidth, y + btnHeight + 16);
     }
 
     private void OnSaveClick(object? sender, EventArgs e)
@@ -160,24 +186,25 @@ public sealed class ConnectionEditDialog : Form
         Profile.ProtectedPassword = SecretProtector.Protect(_password.Text);
     }
 
-    private void AddLabel(string text, ref int y)
+    private void AddLabel(string text, int x, ref int y)
     {
-        Controls.Add(new Label
+        var label = new Label
         {
             Text = text,
             ForeColor = Theme.TextMuted,
-            Location = new Point(16, y),
+            Location = new Point(x, y),
             AutoSize = true
-        });
-        y += 20;
+        };
+        Controls.Add(label);
+        y += label.PreferredHeight + 4;
     }
 
-    private void Place(Control c, ref int y)
+    private void Place(Control c, int x, int width, ref int y)
     {
-        c.Location = new Point(16, y);
-        c.Width = ClientSize.Width - 32;
+        c.Location = new Point(x, y);
+        c.Width = width;
         Controls.Add(c);
-        y += 34;
+        y += c.Height + 10;
     }
 
     private static void StyleInput(TextBox t)

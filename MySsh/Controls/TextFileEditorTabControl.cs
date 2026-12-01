@@ -33,6 +33,7 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
     private readonly FlatButton _btnClose = new() { Text = "Закрыть", Width = 95, Height = 28 };
 
     private readonly FastColoredTextBox _editor = new();
+    private ContextMenuStrip? _editorContextMenu;
 
     private string _lastSavedText;
     private bool _isSaving;
@@ -110,6 +111,51 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
         _editor.Language = DetectLanguage(_extension);
         _editor.Text = normalizedContent.Replace("\r\n", "\n");
         _editor.ClearUndo();
+
+        _editorContextMenu = CreateEditorContextMenu();
+        _editor.ContextMenuStrip = _editorContextMenu;
+    }
+
+    private ContextMenuStrip CreateEditorContextMenu()
+    {
+        var menu = new ContextMenuStrip
+        {
+            Font = new Font("Segoe UI", 9.5f)
+        };
+
+        var cutItem = new ToolStripMenuItem("Вырезать", null, (_, _) =>
+        {
+            if (!_editor.ReadOnly && !string.IsNullOrEmpty(_editor.SelectedText))
+                _editor.Cut();
+        });
+
+        var copyItem = new ToolStripMenuItem("Копировать", null, (_, _) =>
+        {
+            if (!string.IsNullOrEmpty(_editor.SelectedText))
+                _editor.Copy();
+        });
+
+        var pasteItem = new ToolStripMenuItem("Вставить", null, (_, _) =>
+        {
+            if (!_editor.ReadOnly && Clipboard.ContainsText())
+                _editor.Paste();
+        });
+
+        var separator = new ToolStripSeparator();
+
+        var selectAllItem = new ToolStripMenuItem("Выделить всё", null, (_, _) => _editor.SelectAll());
+
+        menu.Opening += (_, _) =>
+        {
+            bool hasSelection = !string.IsNullOrEmpty(_editor.SelectedText);
+            cutItem.Enabled = hasSelection && !_editor.ReadOnly;
+            copyItem.Enabled = hasSelection;
+            pasteItem.Enabled = !_editor.ReadOnly && Clipboard.ContainsText();
+            selectAllItem.Enabled = _editor.TextLength > 0;
+        };
+
+        menu.Items.AddRange([cutItem, copyItem, pasteItem, separator, selectAllItem]);
+        return menu;
     }
 
     private static Language DetectLanguage(string ext)
@@ -296,6 +342,8 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
         if (disposing && !_disposed)
         {
             _disposed = true;
+            _editor.ContextMenuStrip = null;
+            _editorContextMenu?.Dispose();
             _editor.Dispose();
         }
         base.Dispose(disposing);

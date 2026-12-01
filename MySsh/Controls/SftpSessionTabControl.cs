@@ -285,6 +285,8 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
                 return Task.CompletedTask;
             }
 
+            string? selectName = GetChildNameIfParent(_localPanel.CurrentPath, target, '\\', '/');
+
             var items = new List<FileEntryItem>();
             var parent = Directory.GetParent(target);
             if (parent is not null)
@@ -330,7 +332,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            _localPanel.SetEntries(target, sorted);
+            _localPanel.SetEntries(target, sorted, selectName);
         }
         catch (Exception ex)
         {
@@ -344,6 +346,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
     {
         if (!_sftp.IsConnected) return;
 
+        string previousPath = _remotePanel.CurrentPath;
         var res = await _sftp.ListDirectoryAsync(path, _cts.Token);
         if (_disposed) return;
 
@@ -353,7 +356,40 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
             return;
         }
 
-        _remotePanel.SetEntries(res.Path, res.Items);
+        string? selectName = GetChildNameIfParent(previousPath, res.Path, '/');
+        _remotePanel.SetEntries(res.Path, res.Items, selectName);
+    }
+
+    private static string? GetChildNameIfParent(
+        string? previousPath,
+        string newPath,
+        params char[] separators)
+    {
+        if (string.IsNullOrWhiteSpace(previousPath) || string.IsNullOrWhiteSpace(newPath))
+            return null;
+
+        string prevTrimmed = previousPath.TrimEnd(separators);
+        string newTrimmed = newPath.TrimEnd(separators);
+
+        if (string.IsNullOrEmpty(prevTrimmed) ||
+            string.Equals(prevTrimmed, newTrimmed, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        int lastSep = prevTrimmed.LastIndexOfAny(separators);
+        string parentOfPrev = lastSep <= 0
+            ? (prevTrimmed.StartsWith('/') ? "/" : prevTrimmed[..(lastSep + 1)])
+            : prevTrimmed[..lastSep];
+
+        string normalizedParent = parentOfPrev.TrimEnd(separators);
+        string normalizedNew = newTrimmed.TrimEnd(separators);
+
+        if (string.IsNullOrEmpty(normalizedParent) && newPath == "/")
+            return prevTrimmed.TrimStart(separators);
+
+        if (string.Equals(normalizedParent, normalizedNew, StringComparison.OrdinalIgnoreCase))
+            return lastSep < 0 ? prevTrimmed : prevTrimmed[(lastSep + 1)..];
+
+        return null;
     }
 
     private async Task DownloadSelectedAsync()
