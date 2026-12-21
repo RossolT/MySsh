@@ -19,7 +19,7 @@ public readonly record struct SshConnectResult(bool Success, string? ErrorMessag
 }
 
 /// <summary>Активная SSH-сессия: ShellStream с PTY, чтение/запись, resize.</summary>
-public sealed class SshSessionService : IDisposable
+public sealed class SshSessionService : ITerminalSession
 {
     private const string TerminalName = "xterm-256color";
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);

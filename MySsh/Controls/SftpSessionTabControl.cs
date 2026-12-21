@@ -39,6 +39,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
     private bool _splitInitialized;
     private bool _localErrorShown;
     private int _localLoadVersion;
+    private int _splitterLogical = 4;
 
     public event EventHandler<string>? StatusChanged;
 
@@ -57,6 +58,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         _openTabAction = openTabAction;
         _closeTabAction = closeTabAction;
 
+        AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         Dock = DockStyle.Fill;
         BackColor = Theme.WindowBack;
@@ -67,10 +69,48 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         _remotePanel = new FilePanelControl($"Сервер ({_login}@{_host}:{_port})");
 
         BuildLayout();
+        ApplyDpiLayout();
         WireEvents();
         SyncActivePanel(remoteActive: false);
 
         Load += async (_, _) => await InitializeAsync();
+    }
+
+    private void ApplyDpiLayout()
+    {
+        _topBar.Height = Ui.Scale(this, 46);
+        _topBar.Padding = new Padding(
+            Ui.Scale(this, 10),
+            Ui.Scale(this, 6),
+            Ui.Scale(this, 10),
+            Ui.Scale(this, 6));
+
+        _progress.Width = Ui.Scale(this, 130);
+        _progress.Height = Ui.Scale(this, 18);
+        _progress.Margin = new Padding(0, Ui.Scale(this, 8), Ui.Scale(this, 8), 0);
+
+        foreach (FlatButton btn in new[] { _btnDownload, _btnUpload, _btnMkdir, _btnDelete, _btnReconnect })
+        {
+            btn.Height = Ui.Scale(this, 34);
+            btn.Margin = new Padding(0, 0, Ui.Scale(this, 6), 0);
+            int textWidth = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
+            btn.Width = Math.Max(Ui.Scale(this, 96), textWidth + Ui.Scale(this, 62));
+        }
+
+        _split.SplitterWidth = Ui.Scale(this, _splitterLogical);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiLayout();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiLayout();
+        Invalidate(true);
     }
 
     private void BuildLayout()
@@ -143,11 +183,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         btn.Glyph = glyph;
         btn.BoldText = bold;
         btn.CornerRadius = 8;
-        btn.Height = 34;
         btn.Font = new Font("Segoe UI", 9.25f);
-        btn.Margin = new Padding(0, 0, 6, 0);
-        int textWidth = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
-        btn.Width = Math.Max(96, textWidth + 62);
     }
 
     public void ApplyTheme()
@@ -164,7 +200,8 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         _split.BackColor = Theme.Border;
         _split.Panel1.BackColor = Theme.PanelBack;
         _split.Panel2.BackColor = Theme.PanelBack;
-        _split.SplitterWidth = 6;
+        _splitterLogical = 6;
+        _split.SplitterWidth = Ui.Scale(this, _splitterLogical);
         Invalidate(true);
     }
 
@@ -300,8 +337,9 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         {
             using var fallbackForm = new Form
             {
+                AutoScaleMode = AutoScaleMode.None,
                 Text = $"Редактор — {remoteEntry.Name}",
-                Size = new Size(920, 620),
+                Size = new Size(Ui.Scale(this, 920), Ui.Scale(this, 620)),
                 StartPosition = FormStartPosition.CenterParent,
                 BackColor = Theme.WindowBack
             };
@@ -705,27 +743,34 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
         await LoadRemoteDirectoryAsync(_remotePanel.CurrentPath);
     }
 
-    private static string? PromptText(string title, string prompt, string defaultValue)
+    private string? PromptText(string title, string prompt, string defaultValue)
     {
         using var dlg = new Form
         {
+            AutoScaleMode = AutoScaleMode.None,
             Text = title,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
             MinimizeBox = false,
-            ClientSize = new Size(360, 145),
+            ClientSize = new Size(Ui.Scale(this, 360), Ui.Scale(this, 145)),
             BackColor = Theme.WindowBack,
             ForeColor = Theme.TextPrimary,
             Font = new Font("Segoe UI", 10f)
         };
 
-        var lbl = new Label { Text = prompt, Location = new Point(14, 14), AutoSize = true, ForeColor = Theme.TextMuted };
+        var lbl = new Label
+        {
+            Text = prompt,
+            Location = new Point(Ui.Scale(this, 14), Ui.Scale(this, 14)),
+            AutoSize = true,
+            ForeColor = Theme.TextMuted
+        };
         var tb = new TextBox
         {
             Text = defaultValue,
-            Location = new Point(14, 42),
-            Width = 332,
+            Location = new Point(Ui.Scale(this, 14), Ui.Scale(this, 42)),
+            Width = Ui.Scale(this, 332),
             BackColor = Theme.InputBack,
             ForeColor = Theme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle
@@ -735,18 +780,18 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAwar
             Text = "ОК",
             Variant = ButtonVariant.Primary,
             DialogResult = DialogResult.OK,
-            Location = new Point(166, 90),
-            Width = 86,
-            Height = 34
+            Location = new Point(Ui.Scale(this, 166), Ui.Scale(this, 90)),
+            Width = Ui.Scale(this, 86),
+            Height = Ui.Scale(this, 34)
         };
         var cancel = new FlatButton
         {
             Text = "Отмена",
             Variant = ButtonVariant.Secondary,
             DialogResult = DialogResult.Cancel,
-            Location = new Point(260, 90),
-            Width = 86,
-            Height = 34
+            Location = new Point(Ui.Scale(this, 260), Ui.Scale(this, 90)),
+            Width = Ui.Scale(this, 86),
+            Height = Ui.Scale(this, 34)
         };
 
         dlg.Controls.AddRange([lbl, tb, ok, cancel]);

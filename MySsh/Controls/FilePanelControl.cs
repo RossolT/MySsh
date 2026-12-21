@@ -31,6 +31,7 @@ public sealed class FilePanelControl : UserControl, IThemeAware
 
     public FilePanelControl(string title)
     {
+        AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         Dock = DockStyle.Fill;
         BackColor = Theme.PanelBack;
@@ -93,6 +94,7 @@ public sealed class FilePanelControl : UserControl, IThemeAware
         _navBar.Controls.Add(_btnRefresh);
 
         ConfigureGrid();
+        ApplyDpiMetrics();
         ApplyTheme();
 
         // В WinForms Dock.Fill добавляется в Controls первым, Dock.Top — после него.
@@ -101,6 +103,52 @@ public sealed class FilePanelControl : UserControl, IThemeAware
         Controls.Add(_header);
 
         Enter += (_, _) => PanelFocused?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ApplyDpiMetrics()
+    {
+        Padding = Ui.Scale(this, new Padding(8, 6, 8, 8));
+        _header.Height = Ui.Scale(this, 28);
+        _navBar.Height = Ui.Scale(this, 34);
+        _navBar.Padding = new Padding(0, Ui.Scale(this, 4), 0, Ui.Scale(this, 4));
+
+        int buttonWidth = Ui.Scale(this, 32);
+        int buttonHeight = Ui.Scale(this, 26);
+        _btnUp.Width = buttonWidth;
+        _btnUp.Height = buttonHeight;
+        _btnRefresh.Width = buttonWidth;
+        _btnRefresh.Height = buttonHeight;
+        _navSpacer.Width = Ui.Scale(this, 4);
+
+        int rowHeight = Ui.Scale(this, 28);
+        _grid.RowTemplate.Height = rowHeight;
+        _grid.ColumnHeadersHeight = Ui.Scale(this, 32);
+        if (_grid.Columns.Count >= 4)
+        {
+            _grid.Columns[1].Width = Ui.Scale(this, 75);
+            _grid.Columns[2].Width = Ui.Scale(this, 95);
+            _grid.Columns[3].Width = Ui.Scale(this, 130);
+        }
+
+        foreach (DataGridViewRow row in _grid.Rows)
+        {
+            if (!row.IsNewRow && row.Height != rowHeight)
+                row.Height = rowHeight;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiMetrics();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiMetrics();
+        ApplyTheme();
+        Invalidate(true);
     }
 
     public void ApplyTheme()
@@ -126,7 +174,7 @@ public sealed class FilePanelControl : UserControl, IThemeAware
             SelectionBackColor = Theme.PanelBack,
             SelectionForeColor = Theme.TextMuted,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Padding = new Padding(6, 0, 6, 0)
+            Padding = new Padding(Ui.Scale(this, 6), 0, Ui.Scale(this, 6), 0)
         };
 
         var defaultStyle = new DataGridViewCellStyle
@@ -135,7 +183,7 @@ public sealed class FilePanelControl : UserControl, IThemeAware
             ForeColor = Theme.TextPrimary,
             SelectionBackColor = _isActive ? Theme.SelectionBack : Theme.InactiveSelectionBack,
             SelectionForeColor = Theme.TextPrimary,
-            Padding = new Padding(6, 0, 6, 0)
+            Padding = new Padding(Ui.Scale(this, 6), 0, Ui.Scale(this, 6), 0)
         };
         _grid.DefaultCellStyle = defaultStyle;
 
@@ -230,7 +278,7 @@ public sealed class FilePanelControl : UserControl, IThemeAware
             SelectionBackColor = Theme.PanelBack,
             SelectionForeColor = Theme.TextMuted,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Padding = new Padding(6, 0, 6, 0)
+            Padding = new Padding(Ui.Scale(this, 6), 0, Ui.Scale(this, 6), 0)
         };
         _grid.ColumnHeadersHeight = 32;
 

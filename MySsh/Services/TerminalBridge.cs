@@ -4,11 +4,11 @@ using Microsoft.Web.WebView2.Core;
 
 namespace MySsh.Services;
 
-/// <summary>Связка SshSessionService ↔ WebView2 (xterm.js) через postMessage.</summary>
+/// <summary>Связка терминальной сессии (SSH или COM-порт) ↔ WebView2 (xterm.js) через postMessage.</summary>
 public sealed class TerminalBridge : IDisposable
 {
     private readonly Control _uiOwner;
-    private SshSessionService? _session;
+    private ITerminalSession? _session;
     private CoreWebView2? _webView;
     private bool _webReady;
 
@@ -25,8 +25,8 @@ public sealed class TerminalBridge : IDisposable
 
     public event EventHandler<string>? Disconnected;
 
-    /// <summary>Привязать или перепривязать активную SSH-сессию.</summary>
-    public void BindSession(SshSessionService session)
+    /// <summary>Привязать или перепривязать активную терминальную сессию.</summary>
+    public void BindSession(ITerminalSession session)
     {
         UnbindSession();
         _session = session;

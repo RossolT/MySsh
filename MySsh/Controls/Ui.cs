@@ -47,6 +47,35 @@ internal static class Ui
         LineAlignment = StringAlignment.Center
     };
 
+    /// <summary>
+    /// Логические пиксели (макет 96 DPI) в физические пиксели текущего монитора.
+    /// При 100% (96 DPI) возвращает исходное значение без изменений.
+    /// </summary>
+    public static float ScaleFactor(Control control)
+    {
+        int dpi = control.DeviceDpi;
+        return dpi <= 0 || dpi == 96 ? 1f : dpi / 96f;
+    }
+
+    public static int Scale(Control control, int logicalPx)
+    {
+        float factor = ScaleFactor(control);
+        return factor == 1f ? logicalPx : (int)Math.Round(logicalPx * factor, MidpointRounding.AwayFromZero);
+    }
+
+    public static float Scale(Control control, float logicalPx)
+    {
+        float factor = ScaleFactor(control);
+        return factor == 1f ? logicalPx : logicalPx * factor;
+    }
+
+    public static Padding Scale(Control control, Padding logicalPadding) =>
+        new(
+            Scale(control, logicalPadding.Left),
+            Scale(control, logicalPadding.Top),
+            Scale(control, logicalPadding.Right),
+            Scale(control, logicalPadding.Bottom));
+
     public static GraphicsPath RoundedPath(RectangleF rect, float radius)
     {
         var path = new GraphicsPath();
@@ -171,7 +200,7 @@ internal static class Ui
         return null;
     }
 
-    public static ContextMenuStrip CreateMenu()
+    public static ContextMenuStrip CreateMenu(Control owner)
     {
         var menu = new ContextMenuStrip
         {
@@ -179,19 +208,24 @@ internal static class Ui
             ForeColor = Theme.TextPrimary,
             Font = new Font("Segoe UI", 9.5f),
             ShowImageMargin = false,
-            Padding = new Padding(4, 5, 4, 5),
+            Padding = Scale(owner, new Padding(4, 5, 4, 5)),
             Renderer = new FlatMenuRenderer()
         };
         return menu;
     }
 
-    public static ToolStripMenuItem CreateMenuItem(string text, Action onClick, bool danger = false, bool enabled = true)
+    public static ToolStripMenuItem CreateMenuItem(
+        Control owner,
+        string text,
+        Action onClick,
+        bool danger = false,
+        bool enabled = true)
     {
         var item = new ToolStripMenuItem(text)
         {
             ForeColor = danger ? Theme.DangerText : Theme.TextPrimary,
             Enabled = enabled,
-            Padding = new Padding(8, 4, 18, 4),
+            Padding = Scale(owner, new Padding(8, 4, 18, 4)),
             Tag = danger ? "danger" : null
         };
         item.Click += (_, _) => onClick();
@@ -245,15 +279,22 @@ internal static class Ui
 
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var rect = new RectangleF(3, 1, e.Item.Width - 6, e.Item.Height - 2);
-            FillRounded(g, rect, 6f, Theme.IsDark ? Theme.RowHover : Theme.AccentSoft);
+            if (e.ToolStrip is not { } strip)
+                return;
+            var rect = new RectangleF(
+                Scale(strip, 3f),
+                Scale(strip, 1f),
+                e.Item.Width - Scale(strip, 6f),
+                e.Item.Height - Scale(strip, 2f));
+            FillRounded(g, rect, Scale(strip, 6f), Theme.IsDark ? Theme.RowHover : Theme.AccentSoft);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             using var pen = new Pen(Theme.BorderSoft);
             int y = e.Item.Height / 2;
-            e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+            int inset = e.ToolStrip is { } strip ? Scale(strip, 10) : 10;
+            e.Graphics.DrawLine(pen, inset, y, e.Item.Width - inset, y);
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)

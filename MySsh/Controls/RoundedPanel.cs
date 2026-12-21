@@ -6,7 +6,7 @@ namespace MySsh.Controls;
 /// <summary>Панель-карточка со скруглёнными углами и тонкой рамкой.</summary>
 public sealed class RoundedPanel : Panel, IThemeAware
 {
-    private readonly record struct ClipStamp(Rectangle Bounds, Size PanelSize, int Radius, Padding Padding);
+    private readonly record struct ClipStamp(Rectangle Bounds, Size PanelSize, float Radius, Padding Padding);
 
     private sealed class ChildClip(Region region, ClipStamp stamp)
     {
@@ -54,7 +54,7 @@ public sealed class RoundedPanel : Panel, IThemeAware
             true);
 
         BackColor = Theme.CardBack;
-        Padding = new Padding(1);
+        Padding = new Padding(Ui.Scale(this, 1));
     }
 
     public void ApplyTheme()
@@ -68,6 +68,13 @@ public sealed class RoundedPanel : Panel, IThemeAware
     {
         base.OnHandleCreated(e);
         UpdateChildClips();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        UpdateChildClips();
+        Invalidate();
     }
 
     protected override void OnLayout(LayoutEventArgs levent)
@@ -123,6 +130,8 @@ public sealed class RoundedPanel : Panel, IThemeAware
 
     private float InnerInset => Padding.Left;
 
+    private float ScaledCornerRadius => Ui.Scale(this, CornerRadius);
+
     private GraphicsPath CreateInnerPath(out RectangleF innerRect)
     {
         float inset = InnerInset;
@@ -131,7 +140,7 @@ public sealed class RoundedPanel : Panel, IThemeAware
             inset,
             Math.Max(0f, Width - inset * 2f),
             Math.Max(0f, Height - inset * 2f));
-        float radius = Math.Max(0f, CornerRadius - inset);
+        float radius = Math.Max(0f, ScaledCornerRadius - inset);
         return Ui.RoundedPath(innerRect, radius);
     }
 
@@ -146,7 +155,8 @@ public sealed class RoundedPanel : Panel, IThemeAware
             return;
 
         using var innerPath = CreateInnerPath(out var innerRect);
-        float radius = Math.Max(0f, CornerRadius - InnerInset);
+        float scaledCorner = ScaledCornerRadius;
+        float radius = Math.Max(0f, scaledCorner - InnerInset);
         var panelSize = new Size(Width, Height);
 
         using var innerRegion = radius > 0f ? new Region(innerPath) : null;
@@ -170,7 +180,7 @@ public sealed class RoundedPanel : Panel, IThemeAware
                 continue;
             }
 
-            var stamp = new ClipStamp(bounds, panelSize, CornerRadius, Padding);
+            var stamp = new ClipStamp(bounds, panelSize, scaledCorner, Padding);
             if (_childClips.TryGetValue(child, out var current) && current.Stamp == stamp)
                 continue;
 
@@ -217,7 +227,7 @@ public sealed class RoundedPanel : Panel, IThemeAware
         if (Width <= 0 || Height <= 0)
             return;
 
-        using var path = Ui.RoundedPath(new RectangleF(0f, 0f, Width, Height), CornerRadius);
+        using var path = Ui.RoundedPath(new RectangleF(0f, 0f, Width, Height), ScaledCornerRadius);
         using var fill = new SolidBrush(BackColor);
         g.FillPath(fill, path);
     }
@@ -229,7 +239,7 @@ public sealed class RoundedPanel : Panel, IThemeAware
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        using var path = Ui.RoundedPath(rect, CornerRadius);
+        using var path = Ui.RoundedPath(rect, ScaledCornerRadius);
         using var pen = new Pen(_borderColor, 1f);
         g.DrawPath(pen, path);
         base.OnPaint(e);

@@ -27,7 +27,8 @@ public sealed class SidebarControl : UserControl, IThemeAware
     private readonly Font _brandSubFont = new("Segoe UI", 8.75f, FontStyle.Regular);
     private readonly Font _sectionFont = new("Segoe UI", 8f, FontStyle.Bold);
 
-    private readonly Image? _brandIcon;
+    private Image? _brandIcon;
+    private int _brandIconSize;
 
     public event EventHandler? AddRequested;
     public event EventHandler? EditRequested;
@@ -40,6 +41,7 @@ public sealed class SidebarControl : UserControl, IThemeAware
 
     public SidebarControl()
     {
+        AutoScaleMode = AutoScaleMode.None;
         SetStyle(
             ControlStyles.UserPaint |
             ControlStyles.AllPaintingInWmPaint |
@@ -51,18 +53,15 @@ public sealed class SidebarControl : UserControl, IThemeAware
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
         Font = new Font("Segoe UI", 10f);
-        Width = SidebarWidth;
+        Width = Ui.Scale(this, SidebarWidth);
         DoubleBuffered = true;
 
         // Карточка-«окно» панели с отступами от краёв основного окна.
         _card.CornerRadius = CardRadius;
         _card.BackColor = Theme.SidebarBack;
         _card.BorderColor = Theme.CardBorder;
-        _card.Padding = new Padding(1);
+        _card.Padding = new Padding(Ui.Scale(this, 1));
         _card.Paint += OnCardPaint;
-
-        using (var appIcon = Ui.LoadAppIcon(64))
-            _brandIcon = appIcon?.ToBitmap();
 
         // --- Новое подключение и изменение профиля ---
         _btnAdd.Text = "Новое подключение";
@@ -71,44 +70,37 @@ public sealed class SidebarControl : UserControl, IThemeAware
         _btnAdd.BoldText = true;
         _btnAdd.TextAlign = ContentAlignment.MiddleCenter;
         _btnAdd.CornerRadius = 9;
-        _btnAdd.Bounds = new Rectangle(14, 98, CardWidth - 28, 38);
         _btnAdd.Click += (_, _) => AddRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureMenuButton(_btnEdit, "Изменить профиль", Ui.GlyphEdit, ButtonVariant.Secondary);
         _btnEdit.CornerRadius = 9;
-        _btnEdit.Bounds = new Rectangle(14, 142, CardWidth - 28, 36);
         _btnEdit.Click += (_, _) => EditRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureSecondary(_btnUp, "Вверх", Ui.GlyphUp);
-        _btnUp.Bounds = new Rectangle(14, 186, 110, 34);
         _btnUp.Click += (_, _) => MoveUpRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureSecondary(_btnDown, "Вниз", Ui.GlyphDown);
-        _btnDown.Bounds = new Rectangle(132, 186, 110, 34);
         _btnDown.Click += (_, _) => MoveDownRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureMenuButton(_btnDelete, "Удалить", Ui.GlyphDelete, ButtonVariant.Danger);
-        _btnDelete.Bounds = new Rectangle(14, 226, CardWidth - 28, 36);
         _btnDelete.Click += (_, _) => DeleteRequested?.Invoke(this, EventArgs.Empty);
 
         // --- Сервис ---
         ConfigureMenuButton(_btnConnect, "Подключиться", Ui.GlyphPlay, ButtonVariant.Ghost);
-        _btnConnect.Bounds = new Rectangle(8, 298, CardWidth - 16, 34);
         _btnConnect.Click += (_, _) => ConnectRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureMenuButton(_btnSftp, "Открыть SFTP", Ui.GlyphFolder, ButtonVariant.Ghost);
-        _btnSftp.Bounds = new Rectangle(8, 336, CardWidth - 16, 34);
         _btnSftp.Click += (_, _) => SftpRequested?.Invoke(this, EventArgs.Empty);
 
         ConfigureMenuButton(_btnExchange, "Экспорт / Импорт", Ui.GlyphSwitch, ButtonVariant.Ghost);
-        _btnExchange.Bounds = new Rectangle(8, 374, CardWidth - 16, 34);
         _btnExchange.Click += (_, _) =>
         {
-            var screenPoint = PointToScreen(new Point(_btnExchange.Left + 4, _btnExchange.Bottom + 2));
+            var screenPoint = PointToScreen(new Point(
+                _btnExchange.Left + Ui.Scale(this, 4),
+                _btnExchange.Bottom + Ui.Scale(this, 2)));
             ExportImportRequested?.Invoke(this, new MenuAnchorEventArgs(screenPoint));
         };
 
-        _btnTheme.Bounds = new Rectangle(14, 420, CardWidth - 28, 38);
         _btnTheme.Variant = ButtonVariant.Outline;
         _btnTheme.TextAlign = ContentAlignment.MiddleLeft;
         _btnTheme.Padding = new Padding(14, 0, 0, 0);
@@ -120,8 +112,57 @@ public sealed class SidebarControl : UserControl, IThemeAware
             _btnConnect, _btnSftp, _btnExchange, _btnTheme
         ]);
         Controls.Add(_card);
-        LayoutCard();
+        ApplyDpiLayout();
         UpdateThemeButton();
+    }
+
+    private void ApplyDpiLayout()
+    {
+        Width = Ui.Scale(this, SidebarWidth);
+        _card.Padding = new Padding(Ui.Scale(this, 1));
+        EnsureBrandIcon();
+
+        Rectangle R(int x, int y, int width, int height) =>
+            new(Ui.Scale(this, x), Ui.Scale(this, y), Ui.Scale(this, width), Ui.Scale(this, height));
+
+        _btnAdd.Bounds = R(14, 98, CardWidth - 28, 38);
+        _btnEdit.Bounds = R(14, 142, CardWidth - 28, 36);
+        _btnUp.Bounds = R(14, 186, 110, 34);
+        _btnDown.Bounds = R(132, 186, 110, 34);
+        _btnDelete.Bounds = R(14, 226, CardWidth - 28, 36);
+        _btnConnect.Bounds = R(8, 298, CardWidth - 16, 34);
+        _btnSftp.Bounds = R(8, 336, CardWidth - 16, 34);
+        _btnExchange.Bounds = R(8, 374, CardWidth - 16, 34);
+        _btnTheme.Bounds = R(14, 420, CardWidth - 28, 38);
+
+        LayoutCard();
+    }
+
+    private void EnsureBrandIcon()
+    {
+        int size = Ui.Scale(this, 64);
+        if (_brandIconSize == size && (_brandIcon is not null || size == 0))
+            return;
+
+        _brandIcon?.Dispose();
+        using var appIcon = Ui.LoadAppIcon(size);
+        _brandIcon = appIcon?.ToBitmap();
+        _brandIconSize = size;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiLayout();
+        Invalidate(true);
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiLayout();
+        _card.Invalidate(true);
+        Invalidate(true);
     }
 
     private static void ConfigureSecondary(FlatButton button, string text, string glyph)
@@ -168,9 +209,10 @@ public sealed class SidebarControl : UserControl, IThemeAware
 
     private void LayoutCard()
     {
-        int w = Math.Max(1, Width - CardMargin * 2);
-        int h = Math.Max(1, Height - CardMargin * 2);
-        var bounds = new Rectangle(CardMargin, CardMargin, w, h);
+        int margin = Ui.Scale(this, CardMargin);
+        int w = Math.Max(1, Width - margin * 2);
+        int h = Math.Max(1, Height - margin * 2);
+        var bounds = new Rectangle(margin, margin, w, h);
         if (_card.Bounds != bounds)
             _card.Bounds = bounds;
     }
@@ -187,8 +229,10 @@ public sealed class SidebarControl : UserControl, IThemeAware
 
     private void DrawBrand(Graphics g)
     {
+        float S(float value) => Ui.Scale(this, value);
+
         // Чуть отступаем от угла, чтобы не попадать под скругление карточки.
-        var tile = new RectangleF(18f, 18f, 44f, 44f);
+        var tile = new RectangleF(S(18f), S(18f), S(44f), S(44f));
         if (_brandIcon is not null)
         {
             var oldInterp = g.InterpolationMode;
@@ -199,32 +243,38 @@ public sealed class SidebarControl : UserControl, IThemeAware
         }
         else
         {
-            Ui.FillRounded(g, tile, 12f, Theme.Accent);
-            using var pen = new Pen(Color.White, 2.4f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+            Ui.FillRounded(g, tile, S(12f), Theme.Accent);
+            using var pen = new Pen(Color.White, S(2.4f)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
             var pts = new[]
             {
-                new PointF(tile.X + 8f, tile.Y + 23f),
-                new PointF(tile.X + 14f, tile.Y + 23f),
-                new PointF(tile.X + 18f, tile.Y + 13f),
-                new PointF(tile.X + 23f, tile.Y + 30f),
-                new PointF(tile.X + 27f, tile.Y + 23f),
-                new PointF(tile.X + 34f, tile.Y + 23f)
+                new PointF(tile.X + S(8f), tile.Y + S(23f)),
+                new PointF(tile.X + S(14f), tile.Y + S(23f)),
+                new PointF(tile.X + S(18f), tile.Y + S(13f)),
+                new PointF(tile.X + S(23f), tile.Y + S(30f)),
+                new PointF(tile.X + S(27f), tile.Y + S(23f)),
+                new PointF(tile.X + S(34f), tile.Y + S(23f))
             };
             g.DrawLines(pen, pts);
         }
 
         TextRenderer.DrawText(
-            g, "MySsh", _brandTitleFont, new Rectangle(72, 19, 170, 26), Theme.TextPrimary,
+            g, "MySsh", _brandTitleFont,
+            new Rectangle(Ui.Scale(this, 72), Ui.Scale(this, 19), Ui.Scale(this, 170), Ui.Scale(this, 26)),
+            Theme.TextPrimary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         TextRenderer.DrawText(
-            g, "SSH / SFTP клиент", _brandSubFont, new Rectangle(72, 43, 170, 20), Theme.TextMuted,
+            g, "SSH / SFTP клиент", _brandSubFont,
+            new Rectangle(Ui.Scale(this, 72), Ui.Scale(this, 43), Ui.Scale(this, 170), Ui.Scale(this, 20)),
+            Theme.TextMuted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 
     private void DrawSection(Graphics g, string title, int y)
     {
         TextRenderer.DrawText(
-            g, title, _sectionFont, new Rectangle(18, y, _card.Width - 36, 16), Theme.TextFaint,
+            g, title, _sectionFont,
+            new Rectangle(Ui.Scale(this, 18), Ui.Scale(this, y), _card.Width - Ui.Scale(this, 36), Ui.Scale(this, 16)),
+            Theme.TextFaint,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 

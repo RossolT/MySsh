@@ -47,7 +47,7 @@ public sealed class FlatButton : Button, IThemeAware
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
         Cursor = Cursors.Hand;
-        Height = 36;
+        Height = Ui.Scale(this, 36);
         UseVisualStyleBackColor = false;
         Font = new Font("Segoe UI", 10f);
         Padding = new Padding(0);
@@ -141,7 +141,8 @@ public sealed class FlatButton : Button, IThemeAware
 
         var (fill, border, textColor) = ResolveColors();
         var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        using (var path = Ui.RoundedPath(rect, CornerRadius))
+        float scaledCorner = Ui.Scale(this, CornerRadius);
+        using (var path = Ui.RoundedPath(rect, scaledCorner))
         {
             if (fill.A > 0)
             {
@@ -158,8 +159,10 @@ public sealed class FlatButton : Button, IThemeAware
 
         if (Focused && ShowFocusCues && Enabled)
         {
-            var focusRect = new RectangleF(2.5f, 2.5f, Width - 5f, Height - 5f);
-            using var focusPath = Ui.RoundedPath(focusRect, Math.Max(2f, CornerRadius - 2f));
+            float focusInset = Ui.Scale(this, 2.5f);
+            var focusRect = new RectangleF(focusInset, focusInset, Width - focusInset * 2f, Height - focusInset * 2f);
+            float focusRadius = Math.Max(Ui.Scale(this, 2f), scaledCorner - Ui.Scale(this, 2f));
+            using var focusPath = Ui.RoundedPath(focusRect, focusRadius);
             using var focusPen = new Pen(Theme.Blend(Theme.Accent, Theme.CardBack, 0.35f), 1f);
             g.DrawPath(focusPen, focusPath);
         }
@@ -169,19 +172,21 @@ public sealed class FlatButton : Button, IThemeAware
             : null;
         Font font = textFont ?? Font;
 
-        const int glyphBox = 22;
-        const int glyphGap = 6;
+        int glyphBox = Ui.Scale(this, 22);
+        int glyphGap = Ui.Scale(this, 6);
         bool hasGlyph = !string.IsNullOrEmpty(Glyph);
         bool leftAligned = TextAlign is ContentAlignment.MiddleLeft or ContentAlignment.TopLeft or ContentAlignment.BottomLeft;
 
         Size textSize = TextRenderer.MeasureText(Text, font);
-        int textWidth = Math.Min(textSize.Width, Math.Max(0, Width - 12));
+        int textWidth = Math.Min(textSize.Width, Math.Max(0, Width - Ui.Scale(this, 12)));
         int totalWidth = (hasGlyph ? glyphBox + glyphGap : 0) + textWidth;
-        float glyphFontSize = Math.Clamp(Height * 0.26f, 8f, 11f);
+        // Размер шрифта задаётся в пунктах и сам масштабируется GDI+ по DPI монитора,
+        // поэтому базовый размер вычисляем из логической высоты кнопки.
+        float glyphFontSize = Math.Clamp(Height * 0.26f / Ui.ScaleFactor(this), 8f, 11f);
 
         if (leftAligned)
         {
-            float x = Math.Max(12, Padding.Left);
+            float x = Math.Max(Ui.Scale(this, 12f), Ui.Scale(this, Padding.Left));
             if (hasGlyph)
             {
                 var glyphBounds = new RectangleF(x, (Height - glyphBox) / 2f, glyphBox, glyphBox);
@@ -189,7 +194,7 @@ public sealed class FlatButton : Button, IThemeAware
                 x += glyphBox + glyphGap;
             }
 
-            var textBounds = new RectangleF(x, 0, Math.Max(0, Width - x - 8), Height);
+            var textBounds = new RectangleF(x, 0, Math.Max(0, Width - x - Ui.Scale(this, 8f)), Height);
             TextRenderer.DrawText(
                 g, Text, font, Rectangle.Round(textBounds), textColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -204,7 +209,7 @@ public sealed class FlatButton : Button, IThemeAware
                 startX += glyphBox + glyphGap;
             }
 
-            var textBounds = new RectangleF(startX, 0, Math.Max(0, Width - startX - 6), Height);
+            var textBounds = new RectangleF(startX, 0, Math.Max(0, Width - startX - Ui.Scale(this, 6f)), Height);
             TextRenderer.DrawText(
                 g, Text, font, Rectangle.Round(textBounds), textColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

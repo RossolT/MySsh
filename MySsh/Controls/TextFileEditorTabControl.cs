@@ -66,16 +66,51 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable, IThemeA
         _saveContentAsync = saveContentAsync;
         _closeTabAction = closeTabAction;
 
+        AutoScaleMode = AutoScaleMode.None;
         Dock = DockStyle.Fill;
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
         Font = new Font("Segoe UI", 9.5f);
 
         BuildLayout();
+        ApplyDpiLayout();
         ConfigureEditor(remotePath, _lastSavedText);
         WireEvents();
         ApplyCustomHighlighting();
         UpdateDirtyState();
+    }
+
+    private void ApplyDpiLayout()
+    {
+        _topBar.Height = Ui.Scale(this, 44);
+        _topBar.Padding = new Padding(
+            Ui.Scale(this, 12),
+            Ui.Scale(this, 6),
+            Ui.Scale(this, 10),
+            Ui.Scale(this, 6));
+
+        _btnSave.Size = new Size(Ui.Scale(this, 130), Ui.Scale(this, 32));
+        _btnWrap.Size = new Size(Ui.Scale(this, 152), Ui.Scale(this, 32));
+        _btnClose.Size = new Size(Ui.Scale(this, 114), Ui.Scale(this, 32));
+
+        var gap = new Padding(0, 0, Ui.Scale(this, 6), 0);
+        _btnSave.Margin = gap;
+        _btnWrap.Margin = gap;
+        _btnClose.Margin = Padding.Empty;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiLayout();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiLayout();
+        _editor.Refresh();
+        Invalidate(true);
     }
 
     private void BuildLayout()

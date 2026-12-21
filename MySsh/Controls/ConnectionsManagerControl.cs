@@ -1,5 +1,7 @@
-﻿using System.Text;
+﻿using System.IO.Ports;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MySsh.Forms;
 using MySsh.Services;
 using MySsh.Storage;
@@ -11,7 +13,13 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 {
     private static readonly JsonSerializerOptions ExportJsonOptions = new()
     {
-        WriteIndented = true
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private static readonly JsonSerializerOptions ImportJsonOptions = new()
+    {
+        Converters = { new JsonStringEnumConverter() }
     };
 
     private readonly MainForm _mainForm;
@@ -26,6 +34,7 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
     public ConnectionsManagerControl(MainForm mainForm)
     {
         _mainForm = mainForm;
+        AutoScaleMode = AutoScaleMode.None;
         Dock = DockStyle.Fill;
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
@@ -37,7 +46,7 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
         _card.CornerRadius = 14;
         _card.BackColor = Theme.CardBack;
         _card.BorderColor = Theme.CardBorder;
-        _card.Padding = new Padding(1);
+        _card.Padding = new Padding(Ui.Scale(this, 1));
 
         _grid.Dock = DockStyle.Fill;
         _grid.ProfileActivated += (_, profile) =>
@@ -51,11 +60,11 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
         _status.ForeColor = Theme.TextMuted;
         _status.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         _status.TextAlign = ContentAlignment.MiddleLeft;
-        _status.Padding = new Padding(14, 0, 12, 0);
+        _status.Padding = new Padding(Ui.Scale(this, 14), 0, Ui.Scale(this, 12), 0);
         _status.AutoEllipsis = true;
 
         _statusPanel.Dock = DockStyle.Bottom;
-        _statusPanel.Height = 34;
+        _statusPanel.Height = Ui.Scale(this, 34);
         _statusPanel.BackColor = Theme.CardBack;
         _statusPanel.Controls.Add(_status);
 
@@ -66,6 +75,26 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 
         _profiles = _store.Load();
         RefreshList();
+    }
+
+    private void ApplyDpiLayout()
+    {
+        _card.Padding = new Padding(Ui.Scale(this, 1));
+        _statusPanel.Height = Ui.Scale(this, 34);
+        _status.Padding = new Padding(Ui.Scale(this, 14), 0, Ui.Scale(this, 12), 0);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiLayout();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiLayout();
+        Invalidate(true);
     }
 
     public void ApplyTheme()
@@ -89,22 +118,32 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 
         int sshCount = _profiles.Count(p => p.Kind == ConnectionKind.Ssh);
         int sftpCount = _profiles.Count(p => p.Kind == ConnectionKind.Sftp);
+        int serialCount = _profiles.Count(p => p.Kind == ConnectionKind.Serial);
 
-        _status.Text = _profiles.Count == 0
-            ? "Нет сохранённых подключений. Нажмите «Новое подключение» в боковой панели."
-            : $"Всего подключений: {_profiles.Count}  ·  SSH: {sshCount}  ·  SFTP: {sftpCount}";
+        if (_profiles.Count == 0)
+        {
+            _status.Text = "Нет сохранённых подключений. Нажмите «Новое подключение» в боковой панели.";
+        }
+        else
+        {
+            string text = $"Всего подключений: {_profiles.Count}  ·  SSH: {sshCount}  ·  SFTP: {sftpCount}";
+            if (serialCount > 0)
+                text += $"  ·  COM: {serialCount}";
+            _status.Text = text;
+        }
     }
 
     private void ShowRowMenu(ConnectionProfile profile)
     {
         _grid.SelectProfileById(profile.Id);
 
-        var menu = Ui.CreateMenu();
-        menu.Items.Add(Ui.CreateMenuItem("Подключиться", ConnectSelected));
-        menu.Items.Add(Ui.CreateMenuItem("Открыть SFTP", OpenSftpSelected));
-        menu.Items.Add(Ui.CreateMenuItem("Изменить профиль…", EditProfile));
+        var menu = Ui.CreateMenu(this);
+        menu.Items.Add(Ui.CreateMenuItem(this, "Подключиться", ConnectSelected));
+        if (profile.Kind != ConnectionKind.Serial)
+            menu.Items.Add(Ui.CreateMenuItem(this, "Открыть SFTP", OpenSftpSelected));
+        menu.Items.Add(Ui.CreateMenuItem(this, "Изменить профиль…", EditProfile));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Ui.CreateMenuItem("Удалить", RemoveProfile, danger: true));
+        menu.Items.Add(Ui.CreateMenuItem(this, "Удалить", RemoveProfile, danger: true));
         menu.Closed += (_, _) =>
         {
             if (!IsDisposed && IsHandleCreated)
@@ -182,7 +221,7 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
         try
         {
             string json = File.ReadAllText(dlg.FileName, Encoding.UTF8);
-            var imported = JsonSerializer.Deserialize<List<ConnectionProfile>>(json);
+            var imported = JsonSerializer.Deserialize<List<ConnectionProfile>>(json, ImportJsonOptions);
             if (imported is null || imported.Count == 0)
             {
                 MessageBox.Show(this, "В файле не найдено подключений для импорта.", "MySsh",
@@ -195,8 +234,23 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 
             foreach (var raw in imported)
             {
-                if (string.IsNullOrWhiteSpace(raw.Name) || string.IsNullOrWhiteSpace(raw.Host))
+                if (raw.Kind == ConnectionKind.Serial)
+                {
+                    if (string.IsNullOrWhiteSpace(raw.Name) || string.IsNullOrWhiteSpace(raw.PortName))
+                        continue;
+                    raw.BaudRate = raw.BaudRate > 0 ? raw.BaudRate : 115200;
+                    raw.DataBits = Math.Clamp(raw.DataBits, 5, 8);
+                    if (!Enum.IsDefined(raw.Parity))
+                        raw.Parity = Parity.None;
+                    if (raw.StopBits is not (StopBits.One or StopBits.OnePointFive or StopBits.Two))
+                        raw.StopBits = StopBits.One;
+                    if (!Enum.IsDefined(raw.Handshake))
+                        raw.Handshake = Handshake.None;
+                }
+                else if (string.IsNullOrWhiteSpace(raw.Name) || string.IsNullOrWhiteSpace(raw.Host))
+                {
                     continue;
+                }
 
                 var profile = raw;
                 if (profile.Id == Guid.Empty || existingIds.Contains(profile.Id))
@@ -209,7 +263,7 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 
             if (addedCount == 0)
             {
-                MessageBox.Show(this, "Не удалось найти корректные записи подключений (нужны название и хост).",
+                MessageBox.Show(this, "Не удалось найти корректные записи подключений (нужны название и хост или COM-порт).",
                     "MySsh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -230,9 +284,10 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
 
-        if (string.IsNullOrWhiteSpace(dlg.Profile.Name) || string.IsNullOrWhiteSpace(dlg.Profile.Host))
+        if (!dlg.Profile.IsValid())
         {
-            MessageBox.Show(this, "Укажите название и хост.", "MySsh",
+            bool serial = dlg.Profile.Kind == ConnectionKind.Serial;
+            MessageBox.Show(this, serial ? "Укажите название и COM-порт." : "Укажите название и хост.", "MySsh",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -329,6 +384,12 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
             return;
         }
 
+        if (selected.Kind == ConnectionKind.Serial)
+        {
+            OpenSerialTab(selected);
+            return;
+        }
+
         string? password = ResolvePassword(selected);
         if (password is null)
             return;
@@ -348,6 +409,13 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
             return;
         }
 
+        if (selected.Kind == ConnectionKind.Serial)
+        {
+            MessageBox.Show(this, "Для COM-подключения SFTP недоступен.", "MySsh",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         string? password = ResolvePassword(selected);
         if (password is null)
             return;
@@ -360,6 +428,30 @@ public sealed class ConnectionsManagerControl : UserControl, IThemeAware
         var tab = new TabPage(profile.Name) { BackColor = Theme.WindowBack };
 
         var session = new SshSessionTabControl(profile.Host, profile.Port, profile.Login, password);
+        session.Dock = DockStyle.Fill;
+
+        session.StatusChanged += (_, status) =>
+        {
+            tab.ToolTipText = status;
+        };
+
+        tab.Controls.Add(session);
+        _mainForm.AddSessionTab(tab);
+    }
+
+    private void OpenSerialTab(ConnectionProfile profile)
+    {
+        var tab = new TabPage($"[COM] {profile.Name}") { BackColor = Theme.WindowBack };
+
+        var settings = new SerialSettings(
+            profile.PortName,
+            profile.BaudRate,
+            profile.DataBits,
+            profile.Parity,
+            profile.StopBits,
+            profile.Handshake);
+
+        var session = new SerialSessionTabControl(settings);
         session.Dock = DockStyle.Fill;
 
         session.StatusChanged += (_, status) =>

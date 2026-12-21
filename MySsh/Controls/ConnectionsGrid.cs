@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using MySsh.Services;
 using MySsh.Storage;
 
 namespace MySsh.Controls;
@@ -13,6 +14,8 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
     private const int ColType = 4;
     private const int ColPassword = 5;
     private const int ColMenu = 6;
+    private const int RowHeight = 42;
+    private const int HeaderHeight = 42;
 
     private readonly List<ConnectionProfile> _profiles = [];
     private readonly Font _headerFont = new("Segoe UI", 8.5f, FontStyle.Bold);
@@ -23,6 +26,8 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
     private int _hoverRow = -1;
     private int _hoverMenuRow = -1;
     private bool _suppressSelectionEvent;
+    private bool _adjustingColumns;
+    private int _metricsDpi = -1;
 
     public event EventHandler? SelectedProfileChanged;
     public event EventHandler<ConnectionProfile>? ProfileActivated;
@@ -35,7 +40,103 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
     {
         DoubleBuffered = true;
         ConfigureGrid();
+        ApplyDpiMetrics();
         ApplyTheme();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiMetrics();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        FillNameColumnWidth();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiMetrics();
+        Invalidate();
+    }
+
+    /// <summary>
+    /// «Название» занимает оставшееся место таблицы. Вызывается только при
+    /// изменении размеров самой таблицы/DPI, чтобы перетаскивание границ
+    /// колонок не меняло ширину соседних колонок.
+    /// </summary>
+    private void FillNameColumnWidth()
+    {
+        if (_adjustingColumns || Columns.Count < 7)
+            return;
+
+        int available = DisplayRectangle.Width;
+        if (available <= 0)
+            return;
+
+        int others = 0;
+        for (int i = 0; i < Columns.Count; i++)
+        {
+            if (i != ColName)
+                others += Columns[i].Width;
+        }
+
+        int width = Math.Max(Columns[ColName].MinimumWidth, available - others);
+        if (Columns[ColName].Width == width)
+            return;
+
+        _adjustingColumns = true;
+        try
+        {
+            Columns[ColName].Width = width;
+        }
+        finally
+        {
+            _adjustingColumns = false;
+        }
+    }
+
+    private void ApplyDpiMetrics()
+    {
+        ColumnHeadersHeight = Ui.Scale(this, HeaderHeight);
+        RowTemplate.Height = Ui.Scale(this, RowHeight);
+
+        // Ширины колонок задаём только при смене DPI, чтобы не сбрасывать
+        // размеры, которые пользователь выставил перетаскиванием границ.
+        int dpi = DeviceDpi;
+        if (_metricsDpi != dpi)
+        {
+            _metricsDpi = dpi;
+
+            if (Columns.Count >= 7)
+            {
+                Columns[ColIndex].Width = Ui.Scale(this, 38);
+                Columns[ColIndex].MinimumWidth = Ui.Scale(this, 30);
+                Columns[ColName].MinimumWidth = Ui.Scale(this, 150);
+                Columns[ColHost].Width = Ui.Scale(this, 132);
+                Columns[ColHost].MinimumWidth = Ui.Scale(this, 60);
+                Columns[ColLogin].Width = Ui.Scale(this, 104);
+                Columns[ColLogin].MinimumWidth = Ui.Scale(this, 60);
+                Columns[ColType].Width = Ui.Scale(this, 98);
+                Columns[ColType].MinimumWidth = Ui.Scale(this, 70);
+                Columns[ColPassword].Width = Ui.Scale(this, 132);
+                Columns[ColPassword].MinimumWidth = Ui.Scale(this, 90);
+                Columns[ColMenu].Width = Ui.Scale(this, 42);
+                Columns[ColMenu].MinimumWidth = Ui.Scale(this, 30);
+            }
+        }
+
+        int rowHeight = Ui.Scale(this, RowHeight);
+        foreach (DataGridViewRow row in Rows)
+        {
+            if (!row.IsNewRow && row.Height != rowHeight)
+                row.Height = rowHeight;
+        }
+
+        FillNameColumnWidth();
     }
 
     private void ConfigureGrid()
@@ -49,17 +150,17 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         AllowUserToAddRows = false;
         AllowUserToDeleteRows = false;
         AllowUserToResizeRows = false;
-        AllowUserToResizeColumns = false;
+        AllowUserToResizeColumns = true;
         AllowUserToOrderColumns = false;
         MultiSelect = false;
         ReadOnly = true;
         SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         AutoGenerateColumns = false;
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-        ScrollBars = ScrollBars.Vertical;
-        ColumnHeadersHeight = 42;
+        ScrollBars = ScrollBars.Both;
+        ColumnHeadersHeight = HeaderHeight;
         ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        RowTemplate.Height = 42;
+        RowTemplate.Height = RowHeight;
         ShowCellToolTips = true;
 
         Columns.Add(new DataGridViewTextBoxColumn
@@ -73,7 +174,7 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         {
             Name = "colName",
             HeaderText = "НАЗВАНИЕ",
-            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            Width = 364,
             MinimumWidth = 150,
             SortMode = DataGridViewColumnSortMode.NotSortable
         });
@@ -116,7 +217,11 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         foreach (DataGridViewColumn column in Columns)
         {
             column.ReadOnly = true;
-            column.Resizable = DataGridViewTriState.False;
+            // Все колонки фиксированной ширины: перетаскивание границы меняет
+            // только колонку слева от неё. «Название» по умолчанию занимает
+            // свободное место (см. FillNameColumnWidth), но не пересчитывается
+            // во время перетаскивания, чтобы не «плыла» под курсором.
+            column.Resizable = DataGridViewTriState.True;
         }
     }
 
@@ -155,18 +260,28 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
             Rows.Clear();
             foreach (var profile in _profiles)
             {
+                bool serial = profile.Kind == ConnectionKind.Serial;
+                string hostText = serial ? profile.PortName : profile.Host;
+                string loginText = serial ? profile.BaudRate.ToString() : profile.Login;
+                string typeText = profile.Kind switch
+                {
+                    ConnectionKind.Sftp => "SFTP",
+                    ConnectionKind.Serial => "COM",
+                    _ => "SSH"
+                };
+
                 int index = Rows.Add(
                     (Rows.Count + 1).ToString(),
                     profile.Name,
-                    profile.Host,
-                    profile.Login,
-                    profile.Kind == ConnectionKind.Sftp ? "SFTP" : "SSH",
+                    hostText,
+                    loginText,
+                    typeText,
                     "Сохранён",
                     string.Empty);
 
                 var row = Rows[index];
                 row.Tag = profile;
-                row.Height = 42;
+                row.Height = Ui.Scale(this, RowHeight);
             }
             ResumeLayout();
 
@@ -293,11 +408,15 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
                 break;
 
             case ColHost:
-                DrawCellText(g, bounds, profile.Host, Theme.TextPrimary, _cellFont);
+                DrawCellText(g, bounds,
+                    profile.Kind == ConnectionKind.Serial ? profile.PortName : profile.Host,
+                    Theme.TextPrimary, _cellFont);
                 break;
 
             case ColLogin:
-                DrawCellText(g, bounds, profile.Login, Theme.TextMuted, _cellFont);
+                DrawCellText(g, bounds,
+                    profile.Kind == ConnectionKind.Serial ? profile.BaudRate.ToString() : profile.Login,
+                    Theme.TextMuted, _cellFont);
                 break;
 
             case ColType:
@@ -305,7 +424,7 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
                 break;
 
             case ColPassword:
-                PaintPassword(g, bounds, profile.HasPassword);
+                PaintPassword(g, bounds, profile);
                 break;
 
             case ColMenu:
@@ -331,7 +450,11 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         }
         else if (columnIndex != ColMenu)
         {
-            var textRect = new Rectangle(bounds.X + 12, bounds.Y, bounds.Width - 18, bounds.Height);
+            var textRect = new Rectangle(
+                bounds.X + Ui.Scale(this, 12),
+                bounds.Y,
+                bounds.Width - Ui.Scale(this, 18),
+                bounds.Height);
             TextRenderer.DrawText(
                 g, text, _headerFont, textRect, Theme.TextMuted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
@@ -341,16 +464,25 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         if (columnIndex < ColMenu)
         {
             using var pen = new Pen(Theme.BorderSoft);
-            g.DrawLine(pen, bounds.Right - 0.5f, bounds.Top + 13, bounds.Right - 0.5f, bounds.Bottom - 14);
+            g.DrawLine(
+                pen,
+                bounds.Right - 0.5f,
+                bounds.Top + Ui.Scale(this, 13),
+                bounds.Right - 0.5f,
+                bounds.Bottom - Ui.Scale(this, 14));
         }
 
         using (var bottom = new Pen(Theme.Border))
             g.DrawLine(bottom, bounds.Left, bounds.Bottom - 0.5f, bounds.Right, bounds.Bottom - 0.5f);
     }
 
-    private static void DrawCellText(Graphics g, Rectangle bounds, string text, Color color, Font font)
+    private void DrawCellText(Graphics g, Rectangle bounds, string text, Color color, Font font)
     {
-        var rect = new Rectangle(bounds.X + 12, bounds.Y, Math.Max(0, bounds.Width - 20), bounds.Height);
+        var rect = new Rectangle(
+            bounds.X + Ui.Scale(this, 12),
+            bounds.Y,
+            Math.Max(0, bounds.Width - Ui.Scale(this, 20)),
+            bounds.Height);
         TextRenderer.DrawText(
             g, text, font, rect, color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -359,36 +491,64 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
     private void PaintType(Graphics g, Rectangle bounds, ConnectionKind kind)
     {
         float iconSize = 9.5f;
-        var iconRect = new RectangleF(bounds.X + 10, bounds.Y + (bounds.Height - 22) / 2f, 22, 22);
+        int iconBox = Ui.Scale(this, 22);
+        var iconRect = new RectangleF(
+            bounds.X + Ui.Scale(this, 10),
+            bounds.Y + (bounds.Height - iconBox) / 2f,
+            iconBox,
+            iconBox);
         string glyph = kind == ConnectionKind.Sftp ? Ui.GlyphFolder : Ui.GlyphTerminal;
         Ui.DrawGlyph(g, glyph, iconSize, Theme.TextMuted, iconRect);
 
-        string label = kind == ConnectionKind.Sftp ? "SFTP" : "SSH";
-        var textRect = new Rectangle(bounds.X + 36, bounds.Y, Math.Max(0, bounds.Width - 40), bounds.Height);
+        string label = kind switch
+        {
+            ConnectionKind.Sftp => "SFTP",
+            ConnectionKind.Serial => "COM",
+            _ => "SSH"
+        };
+        var textRect = new Rectangle(
+            bounds.X + Ui.Scale(this, 36),
+            bounds.Y,
+            Math.Max(0, bounds.Width - Ui.Scale(this, 40)),
+            bounds.Height);
         TextRenderer.DrawText(
             g, label, _cellFont, textRect, Theme.TextPrimary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
-    private void PaintPassword(Graphics g, Rectangle bounds, bool saved)
+    private void PaintPassword(Graphics g, Rectangle bounds, ConnectionProfile profile)
     {
-        string text = saved ? "Сохранён" : "Не сохранён";
-        const int pillHeight = 22;
+        bool serial = profile.Kind == ConnectionKind.Serial;
+        bool saved = profile.HasPassword && !serial;
+        string text = serial
+            ? SerialSettings.FormatFrame(profile.DataBits, profile.Parity, profile.StopBits)
+            : saved ? "Сохранён" : "Не сохранён";
+        int pillHeight = Ui.Scale(this, 22);
         int textWidth = TextRenderer.MeasureText(text, _pillFont).Width;
-        int pillWidth = Math.Min(bounds.Width - 16, textWidth + 30);
-        var pill = new RectangleF(bounds.X + 10.5f, bounds.Y + (bounds.Height - pillHeight) / 2f + 0.5f, pillWidth, pillHeight);
+        int pillWidth = Math.Min(bounds.Width - Ui.Scale(this, 16), textWidth + Ui.Scale(this, 30));
+        var pill = new RectangleF(
+            bounds.X + Ui.Scale(this, 10.5f),
+            bounds.Y + (bounds.Height - pillHeight) / 2f + Ui.Scale(this, 0.5f),
+            pillWidth,
+            pillHeight);
 
         Color fill = saved ? Theme.SuccessBack : Theme.Blend(Theme.CardBack, Theme.TextMuted, 0.10f);
         Color border = saved ? Theme.SuccessBorder : Theme.BorderSoft;
         Color foreground = saved ? Theme.Success : Theme.TextMuted;
         Color dotColor = saved ? Theme.Success : Theme.TextFaint;
 
-        Ui.DrawRounded(g, pill, 11f, fill, border);
+        Ui.DrawRounded(g, pill, Ui.Scale(this, 11f), fill, border);
 
+        float dotSize = Ui.Scale(this, 6.5f);
         using (var dot = new SolidBrush(dotColor))
-            g.FillEllipse(dot, pill.X + 9f, pill.Y + (pill.Height - 6.5f) / 2f, 6.5f, 6.5f);
+            g.FillEllipse(dot, pill.X + Ui.Scale(this, 9f), pill.Y + (pill.Height - dotSize) / 2f, dotSize, dotSize);
 
-        var textRect = new Rectangle((int)pill.X + 19, (int)pill.Y, (int)pill.Width - 22, (int)pill.Height);
+        int dotInset = Ui.Scale(this, 19);
+        var textRect = new Rectangle(
+            (int)pill.X + dotInset,
+            (int)pill.Y,
+            (int)pill.Width - dotInset - Ui.Scale(this, 3),
+            (int)pill.Height);
         TextRenderer.DrawText(
             g, text, _pillFont, textRect, foreground,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
@@ -399,24 +559,36 @@ public sealed class ConnectionsGrid : DataGridView, IThemeAware
         bool hot = _hoverMenuRow == rowIndex;
         if (hot)
         {
-            var bg = new RectangleF(bounds.X + (bounds.Width - 26) / 2f, bounds.Y + (bounds.Height - 26) / 2f, 26f, 26f);
-            Ui.FillRounded(g, bg, 7f, Theme.RowHover);
+            int hotSize = Ui.Scale(this, 26);
+            var bg = new RectangleF(
+                bounds.X + (bounds.Width - hotSize) / 2f,
+                bounds.Y + (bounds.Height - hotSize) / 2f,
+                hotSize,
+                hotSize);
+            Ui.FillRounded(g, bg, Ui.Scale(this, 7f), Theme.RowHover);
         }
 
         float cx = bounds.X + bounds.Width / 2f;
         float cy = bounds.Y + bounds.Height / 2f;
+        float step = Ui.Scale(this, 5.5f);
+        float dotSize = Ui.Scale(this, 3f);
+        float halfDot = dotSize / 2f;
         using var dot = new SolidBrush(hot ? Theme.TextPrimary : Theme.TextMuted);
         for (int i = -1; i <= 1; i++)
-            g.FillEllipse(dot, cx - 1.5f, cy + i * 5.5f - 1.5f, 3f, 3f);
+            g.FillEllipse(dot, cx - halfDot, cy + i * step - halfDot, dotSize, dotSize);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (RowCount == 0 && ClientSize.Width > 40)
+        if (RowCount == 0 && ClientSize.Width > Ui.Scale(this, 40))
         {
-            var area = new Rectangle(16, ColumnHeadersHeight + 10, ClientSize.Width - 32,
-                Math.Max(20, ClientSize.Height - ColumnHeadersHeight - 20));
+            int horizontalInset = Ui.Scale(this, 16);
+            var area = new Rectangle(
+                horizontalInset,
+                ColumnHeadersHeight + Ui.Scale(this, 10),
+                ClientSize.Width - horizontalInset * 2,
+                Math.Max(Ui.Scale(this, 20), ClientSize.Height - ColumnHeadersHeight - Ui.Scale(this, 20)));
             TextRenderer.DrawText(
                 e.Graphics,
                 "Пока нет подключений. Нажмите «Новое подключение», чтобы добавить первое.",

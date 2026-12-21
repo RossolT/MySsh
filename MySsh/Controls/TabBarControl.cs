@@ -43,8 +43,21 @@ public sealed class TabBarControl : Control, IThemeAware
             ControlStyles.SupportsTransparentBackColor,
             true);
         BackColor = Theme.WindowBack;
-        Height = 38;
+        Height = Ui.Scale(this, 38);
         Cursor = Cursors.Default;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        RecalculateRects();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        RecalculateRects();
+        Invalidate();
     }
 
     public void ApplyTheme()
@@ -82,33 +95,39 @@ public sealed class TabBarControl : Control, IThemeAware
         foreach (var item in _items)
         {
             Size textSize = TextRenderer.MeasureText(item.Title, _activeFont);
-            int width = Math.Clamp(textSize.Width + (item.Closable ? 56 : 34), 96, 210);
+            int width = textSize.Width + Ui.Scale(this, item.Closable ? 56 : 34);
+            width = Math.Clamp(width, Ui.Scale(this, 96), Ui.Scale(this, 210));
             desired.Add(width);
         }
 
-        const int gap = 6;
-        int available = Math.Max(80, Width - gap * (_items.Count - 1));
+        int gap = Ui.Scale(this, 6);
+        int available = Math.Max(Ui.Scale(this, 80), Width - gap * (_items.Count - 1));
         int totalDesired = desired.Sum();
         if (totalDesired > available)
         {
             double scale = (double)available / totalDesired;
+            int minWidth = Ui.Scale(this, 64);
             for (int i = 0; i < desired.Count; i++)
-                desired[i] = Math.Max(64, (int)Math.Floor(desired[i] * scale));
+                desired[i] = Math.Max(minWidth, (int)Math.Floor(desired[i] * scale));
         }
 
         int x = 0;
+        int verticalInset = Ui.Scale(this, 2);
         for (int i = 0; i < _items.Count; i++)
         {
             int w = desired[i];
             if (x + w > Width)
                 w = Math.Max(0, Width - x);
-            _tabRects.Add(new Rectangle(x, 2, w, Math.Max(0, Height - 4)));
+            _tabRects.Add(new Rectangle(x, verticalInset, w, Math.Max(0, Height - verticalInset * 2)));
             x += w + gap;
         }
     }
 
-    private Rectangle CloseRect(Rectangle tab) =>
-        new(tab.Right - 28, tab.Top + (tab.Height - 20) / 2, 20, 20);
+    private Rectangle CloseRect(Rectangle tab)
+    {
+        int size = Ui.Scale(this, 20);
+        return new(tab.Right - Ui.Scale(this, 28), tab.Top + (tab.Height - size) / 2, size, size);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -126,24 +145,30 @@ public sealed class TabBarControl : Control, IThemeAware
             bool selected = i == _selectedIndex;
             bool hovered = i == _hoverIndex;
             var rectF = new RectangleF(tab.X + 0.5f, tab.Y + 0.5f, tab.Width - 1f, tab.Height - 1f);
+            float tabRadius = Ui.Scale(this, 10f);
 
             if (selected)
             {
-                Ui.DrawRounded(g, rectF, 10f, Theme.TabActive, Theme.Border);
+                Ui.DrawRounded(g, rectF, tabRadius, Theme.TabActive, Theme.Border);
                 // Акцентная полоска активной вкладки.
-                var bar = new RectangleF(tab.X + 18f, tab.Bottom - 4.5f, Math.Min(34f, tab.Width - 36f), 2.5f);
-                if (bar.Width > 4)
-                    Ui.FillRounded(g, bar, 2f, Theme.Accent);
+                var bar = new RectangleF(
+                    tab.X + Ui.Scale(this, 18f),
+                    tab.Bottom - Ui.Scale(this, 4.5f),
+                    Math.Min(Ui.Scale(this, 34f), tab.Width - Ui.Scale(this, 36f)),
+                    Ui.Scale(this, 2.5f));
+                if (bar.Width > Ui.Scale(this, 4f))
+                    Ui.FillRounded(g, bar, Ui.Scale(this, 2f), Theme.Accent);
             }
             else if (hovered)
             {
-                Ui.FillRounded(g, rectF, 10f, Theme.RowHover);
+                Ui.FillRounded(g, rectF, tabRadius, Theme.RowHover);
             }
 
             var item = _items[i];
             Color textColor = selected ? Theme.TextPrimary : hovered ? Theme.TextPrimary : Theme.TextMuted;
-            int textRight = item.Closable ? tab.Right - 30 : tab.Right - 10;
-            var textRect = new RectangleF(tab.Left + 14, tab.Top, Math.Max(0, textRight - (tab.Left + 14)), tab.Height);
+            int textRight = item.Closable ? tab.Right - Ui.Scale(this, 30) : tab.Right - Ui.Scale(this, 10);
+            float textLeft = tab.Left + Ui.Scale(this, 14);
+            var textRect = new RectangleF(textLeft, tab.Top, Math.Max(0, textRight - textLeft), tab.Height);
 
             TextRenderer.DrawText(
                 g, item.Title, selected ? _activeFont : _font, Rectangle.Round(textRect), textColor,
@@ -154,7 +179,11 @@ public sealed class TabBarControl : Control, IThemeAware
                 bool closeHover = i == _closeHoverIndex;
                 var closeRect = CloseRect(tab);
                 if (closeHover)
-                    Ui.FillRounded(g, new RectangleF(closeRect.X + 0.5f, closeRect.Y + 0.5f, closeRect.Width - 1, closeRect.Height - 1), 6f, Theme.RowHover);
+                    Ui.FillRounded(
+                        g,
+                        new RectangleF(closeRect.X + 0.5f, closeRect.Y + 0.5f, closeRect.Width - 1, closeRect.Height - 1),
+                        Ui.Scale(this, 6f),
+                        Theme.RowHover);
                 Ui.DrawGlyph(g, Ui.GlyphClose, 7.5f, closeHover ? Theme.Danger : Theme.TextMuted,
                     new RectangleF(closeRect.X, closeRect.Y, closeRect.Width, closeRect.Height));
             }

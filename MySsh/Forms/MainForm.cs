@@ -23,13 +23,15 @@ public sealed class MainForm : Form
     private double _sidebarAnimFrom;
     private double _sidebarAnimTo;
     private long _sidebarAnimStart;
+    private bool _initialBoundsApplied;
 
     public MainForm()
     {
+        AutoScaleMode = AutoScaleMode.None;
         Text = $"MySsh {GetAppVersion()} — SSH / SFTP клиент";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1024, 680);
-        Size = new Size(1240, 780);
+        MinimumSize = new Size(Ui.Scale(this, 1024), Ui.Scale(this, 680));
+        Size = new Size(Ui.Scale(this, 1240), Ui.Scale(this, 780));
         Font = new Font("Segoe UI", 10f);
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
@@ -44,13 +46,17 @@ public sealed class MainForm : Form
         // пересчитывать разметку таблицы и содержимое не дёргается.
         _rightPane.Dock = DockStyle.Fill;
         _rightPane.BackColor = Theme.WindowBack;
-        _rightPane.Padding = new Padding(RightPanePaddingLeft, 12, 16, 14);
+        _rightPane.Padding = new Padding(
+            Ui.Scale(this, RightPanePaddingLeft),
+            Ui.Scale(this, 12),
+            Ui.Scale(this, 16),
+            Ui.Scale(this, 14));
 
         _contentHost.Dock = DockStyle.Fill;
         _contentHost.BackColor = Theme.WindowBack;
 
         _tabBar.Dock = DockStyle.Top;
-        _tabBar.Height = 40;
+        _tabBar.Height = Ui.Scale(this, 40);
 
         // В WinForms Dock.Fill добавляется в Controls первым, Dock.Top — после него.
         _rightPane.Controls.Add(_contentHost);
@@ -101,6 +107,67 @@ public sealed class MainForm : Form
         };
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (!_initialBoundsApplied)
+        {
+            _initialBoundsApplied = true;
+            ApplyInitialBounds();
+        }
+        ApplyDpiLayout();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyDpiLayout();
+        _tabBar.Invalidate();
+    }
+
+    private void ApplyInitialBounds()
+    {
+        Rectangle area = Screen.PrimaryScreen?.WorkingArea ?? Rectangle.Empty;
+        int minWidth = Ui.Scale(this, 1024);
+        int minHeight = Ui.Scale(this, 680);
+        int width = Ui.Scale(this, 1240);
+        int height = Ui.Scale(this, 780);
+        if (area.Width > 0 && area.Height > 0)
+        {
+            minWidth = Math.Min(minWidth, area.Width);
+            minHeight = Math.Min(minHeight, area.Height);
+            width = Math.Min(width, area.Width);
+            height = Math.Min(height, area.Height);
+        }
+        MinimumSize = new Size(minWidth, minHeight);
+        Size = new Size(width, height);
+    }
+
+    private void ApplyDpiLayout()
+    {
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        MinimumSize = new Size(
+            Math.Min(Ui.Scale(this, 1024), area.Width),
+            Math.Min(Ui.Scale(this, 680), area.Height));
+        _tabBar.Height = Ui.Scale(this, 40);
+        UpdateRightPanePadding(showSidebar: _currentIndex == 0);
+        LayoutSidebar();
+    }
+
+    private void UpdateRightPanePadding(bool showSidebar)
+    {
+        int left = Ui.Scale(
+            this,
+            showSidebar ? RightPanePaddingLeft + SidebarControl.SidebarWidth : RightPanePaddingLeft);
+        var padding = new Padding(
+            left,
+            Ui.Scale(this, 12),
+            Ui.Scale(this, 16),
+            Ui.Scale(this, 14));
+        if (_rightPane.Padding != padding)
+            _rightPane.Padding = padding;
+    }
+
     private static string GetAppVersion()
     {
         // Версия берётся из сборки MySsh, а не из входной сборки процесса,
@@ -120,9 +187,9 @@ public sealed class MainForm : Form
 
     private void ShowExportImportMenu(Point screenPoint)
     {
-        var menu = Ui.CreateMenu();
-        menu.Items.Add(Ui.CreateMenuItem("Экспорт подключений…", () => _ = _manager.ExportProfilesAsync()));
-        menu.Items.Add(Ui.CreateMenuItem("Импорт подключений…", () => _manager.ImportProfiles()));
+        var menu = Ui.CreateMenu(this);
+        menu.Items.Add(Ui.CreateMenuItem(this, "Экспорт подключений…", () => _ = _manager.ExportProfilesAsync()));
+        menu.Items.Add(Ui.CreateMenuItem(this, "Импорт подключений…", () => _manager.ImportProfiles()));
         menu.Closed += (_, _) =>
         {
             if (!IsDisposed && IsHandleCreated)
@@ -250,11 +317,7 @@ public sealed class MainForm : Form
         // Содержимое сразу занимает финальную ширину, а панель плавно
         // выезжает/уезжает поверх него, не перестраивая таблицу каждый кадр.
         bool showSidebar = index == 0;
-        var padding = new Padding(
-            showSidebar ? RightPanePaddingLeft + SidebarControl.SidebarWidth : RightPanePaddingLeft,
-            12, 16, 14);
-        if (_rightPane.Padding != padding)
-            _rightPane.Padding = padding;
+        UpdateRightPanePadding(showSidebar);
         SetSidebarVisible(showSidebar, animate: IsHandleCreated);
 
         for (int i = 0; i < _entries.Count; i++)
@@ -265,8 +328,8 @@ public sealed class MainForm : Form
         }
 
         _entries[index].Content.BringToFront();
-        if (_entries[index].Content is SshSessionTabControl ssh && IsHandleCreated && !IsDisposed)
-            BeginInvoke(ssh.FocusTerminal);
+        if (_entries[index].Content is TerminalSessionTabControl terminal && IsHandleCreated && !IsDisposed)
+            BeginInvoke(terminal.FocusTerminal);
         if (_tabBar.SelectedIndex != index)
             _tabBar.SelectedIndex = index;
     }
@@ -345,9 +408,10 @@ public sealed class MainForm : Form
             return;
 
         double progress = Math.Clamp(_sidebarProgress, 0d, 1d);
-        int x = (int)Math.Round(-SidebarControl.SidebarWidth * (1d - progress));
+        int sidebarWidth = Ui.Scale(this, SidebarControl.SidebarWidth);
+        int x = (int)Math.Round(-sidebarWidth * (1d - progress));
         int height = Math.Max(1, ClientSize.Height);
-        var bounds = new Rectangle(x, 0, SidebarControl.SidebarWidth, height);
+        var bounds = new Rectangle(x, 0, sidebarWidth, height);
         if (_sidebar.Bounds != bounds)
             _sidebar.SetBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height);
     }
