@@ -81,6 +81,29 @@
 
   term.open(container);
 
+  // --- Переключение темы терминала из C# при смене оформления ---
+  let isDarkTheme = true;
+  window.__mySshSetTheme = function (bg, fg, cursor, selection, dark) {
+    isDarkTheme = !!dark;
+    term.options.theme = {
+      background: bg,
+      foreground: fg,
+      cursor: cursor,
+      selectionBackground: selection
+    };
+    document.documentElement.style.background = bg;
+    document.body.style.background = bg;
+    container.style.background = bg;
+    container.style.scrollbarColor = dark ? "#3a3f4b #1e2024" : "#b8c6dc #f8fafd";
+    menu.style.background = dark ? "#141f33" : "#ffffff";
+    menu.style.borderColor = dark ? "#263c5a" : "#d9e3f0";
+    menu.style.color = dark ? "#e7eef8" : "#17253b";
+    menu.style.boxShadow = dark
+      ? "0 8px 24px rgba(0,0,0,0.45)"
+      : "0 8px 24px rgba(15,23,42,0.18)";
+    hideMenu();
+  };
+
   // --- Контекстное меню по правому клику (Копировать / Вставить) ---
   const menu = document.createElement("div");
   menu.id = "myssh-context-menu";
@@ -112,7 +135,7 @@
     ].join(";");
     item.addEventListener("mouseenter", function () {
       if (item.dataset.disabled === "1") return;
-      item.style.background = "#345280";
+      item.style.background = isDarkTheme ? "#345280" : "#e3eeff";
     });
     item.addEventListener("mouseleave", function () {
       item.style.background = "transparent";
@@ -319,6 +342,19 @@
       postToHost("resize", { cols: cols, rows: rows });
     }
   }
+
+  window.__mySshFocus = function () {
+    try {
+      window.focus();
+      term.focus();
+      const textarea = container.querySelector(".xterm-helper-textarea");
+      if (textarea && document.activeElement !== textarea) {
+        textarea.focus();
+      }
+    } catch (e) {
+      // ignore
+    }
+  };
 
   window.__mySshForceResize = function () {
     fitAndReportSize(true);

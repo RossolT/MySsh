@@ -4,7 +4,7 @@ using MySsh.Services;
 namespace MySsh.Controls;
 
 /// <summary>Вкладка двухпанельного SFTP: слева локальная ФС, справа удалённая.</summary>
-public sealed class SftpSessionTabControl : UserControl, IDisposable
+public sealed class SftpSessionTabControl : UserControl, IDisposable, IThemeAware
 {
     private const long MaxEditableFileBytes = 2 * 1024 * 1024;
 
@@ -17,13 +17,14 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
     private readonly CancellationTokenSource _cts = new();
 
     private readonly Panel _topBar = new();
+    private readonly FlowLayoutPanel _actionsPanel = new();
     private readonly Label _lblStatus = new();
     private readonly ProgressBar _progress = new();
-    private readonly FlatButton _btnDownload = new() { Text = "← Скачать", Width = 105, Height = 28 };
-    private readonly FlatButton _btnUpload = new() { Text = "Загрузить →", Width = 110, Height = 28 };
-    private readonly FlatButton _btnMkdir = new() { Text = "Новая папка", Width = 110, Height = 28 };
-    private readonly FlatButton _btnDelete = new() { Text = "Удалить", Width = 90, Height = 28 };
-    private readonly FlatButton _btnReconnect = new() { Text = "Повторить", Width = 95, Height = 28 };
+    private readonly FlatButton _btnDownload = new() { Text = "← Скачать" };
+    private readonly FlatButton _btnUpload = new() { Text = "Загрузить →" };
+    private readonly FlatButton _btnMkdir = new() { Text = "Новая папка" };
+    private readonly FlatButton _btnDelete = new() { Text = "Удалить" };
+    private readonly FlatButton _btnReconnect = new() { Text = "Повторить" };
 
     private readonly SplitContainer _split = new();
     private readonly FilePanelControl _localPanel;
@@ -32,8 +33,12 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
     private readonly Action<TabPage>? _openTabAction;
     private readonly Action<TabPage>? _closeTabAction;
 
+    private StatusTone _statusTone = StatusTone.Muted;
     private bool _busy;
     private bool _disposed;
+    private bool _splitInitialized;
+    private bool _localErrorShown;
+    private int _localLoadVersion;
 
     public event EventHandler<string>? StatusChanged;
 
@@ -52,6 +57,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         _openTabAction = openTabAction;
         _closeTabAction = closeTabAction;
 
+        DoubleBuffered = true;
         Dock = DockStyle.Fill;
         BackColor = Theme.WindowBack;
         ForeColor = Theme.TextPrimary;
@@ -62,6 +68,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
 
         BuildLayout();
         WireEvents();
+        SyncActivePanel(remoteActive: false);
 
         Load += async (_, _) => await InitializeAsync();
     }
@@ -69,44 +76,49 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
     private void BuildLayout()
     {
         _topBar.Dock = DockStyle.Top;
-        _topBar.Height = 40;
+        _topBar.Height = 46;
         _topBar.BackColor = Theme.PanelBack;
         _topBar.Padding = new Padding(10, 6, 10, 6);
 
-        _progress.Dock = DockStyle.Right;
+        ConfigureActionButton(_btnDownload, ButtonVariant.Primary, Ui.GlyphDownload, bold: true);
+        ConfigureActionButton(_btnUpload, ButtonVariant.Secondary, Ui.GlyphUpload);
+        ConfigureActionButton(_btnMkdir, ButtonVariant.Secondary, Ui.GlyphAdd);
+        ConfigureActionButton(_btnDelete, ButtonVariant.Danger, Ui.GlyphDelete);
+        ConfigureActionButton(_btnReconnect, ButtonVariant.Primary, Ui.GlyphRefresh, bold: true);
+        _btnReconnect.Visible = false;
+
         _progress.Width = 130;
+        _progress.Height = 18;
+        _progress.Margin = new Padding(0, 8, 8, 0);
         _progress.Style = ProgressBarStyle.Continuous;
+        _progress.BackColor = Theme.InputBack;
+        _progress.ForeColor = Theme.Accent;
         _progress.Visible = false;
 
-        _btnReconnect.Dock = DockStyle.Right;
-        _btnReconnect.Visible = false;
-        _btnReconnect.NormalColor = Theme.Accent;
-        _btnReconnect.HoverColor = Theme.AccentHover;
-        _btnReconnect.BackColor = Theme.Accent;
+        _actionsPanel.Dock = DockStyle.Right;
+        _actionsPanel.AutoSize = true;
+        _actionsPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _actionsPanel.WrapContents = false;
+        _actionsPanel.FlowDirection = FlowDirection.LeftToRight;
+        _actionsPanel.BackColor = Theme.PanelBack;
+        _actionsPanel.Margin = Padding.Empty;
+        _actionsPanel.Padding = Padding.Empty;
 
-        _btnDelete.Dock = DockStyle.Right;
-        _btnDelete.ForeColor = Theme.Danger;
-
-        _btnMkdir.Dock = DockStyle.Right;
-        _btnUpload.Dock = DockStyle.Right;
-        _btnDownload.Dock = DockStyle.Right;
-        _btnDownload.NormalColor = Theme.Accent;
-        _btnDownload.HoverColor = Theme.AccentHover;
-        _btnDownload.BackColor = Theme.Accent;
+        _actionsPanel.Controls.Add(_progress);
+        _actionsPanel.Controls.Add(_btnDownload);
+        _actionsPanel.Controls.Add(_btnUpload);
+        _actionsPanel.Controls.Add(_btnMkdir);
+        _actionsPanel.Controls.Add(_btnDelete);
+        _actionsPanel.Controls.Add(_btnReconnect);
 
         _lblStatus.Dock = DockStyle.Fill;
+        _lblStatus.AutoEllipsis = true;
         _lblStatus.TextAlign = ContentAlignment.MiddleLeft;
         _lblStatus.ForeColor = Theme.TextMuted;
         _lblStatus.Text = $"Подключение SFTP к {_login}@{_host}:{_port}…";
 
-        // В Dock.Right элементы добавляются справа налево по порядку пристыковки.
         _topBar.Controls.Add(_lblStatus);
-        _topBar.Controls.Add(_progress);
-        _topBar.Controls.Add(_btnReconnect);
-        _topBar.Controls.Add(_btnDelete);
-        _topBar.Controls.Add(_btnMkdir);
-        _topBar.Controls.Add(_btnUpload);
-        _topBar.Controls.Add(_btnDownload);
+        _topBar.Controls.Add(_actionsPanel);
 
         _split.Dock = DockStyle.Fill;
         _split.BackColor = Theme.Border;
@@ -121,13 +133,55 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         Controls.Add(_topBar);
     }
 
+    private static void ConfigureActionButton(
+        FlatButton btn,
+        ButtonVariant variant,
+        string glyph,
+        bool bold = false)
+    {
+        btn.Variant = variant;
+        btn.Glyph = glyph;
+        btn.BoldText = bold;
+        btn.CornerRadius = 8;
+        btn.Height = 34;
+        btn.Font = new Font("Segoe UI", 9.25f);
+        btn.Margin = new Padding(0, 0, 6, 0);
+        int textWidth = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
+        btn.Width = Math.Max(96, textWidth + 62);
+    }
+
+    public void ApplyTheme()
+    {
+        if (IsDisposed) return;
+
+        BackColor = Theme.WindowBack;
+        ForeColor = Theme.TextPrimary;
+        _topBar.BackColor = Theme.PanelBack;
+        _actionsPanel.BackColor = Theme.PanelBack;
+        _progress.BackColor = Theme.InputBack;
+        _progress.ForeColor = Theme.Accent;
+        _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
+        _split.BackColor = Theme.Border;
+        _split.Panel1.BackColor = Theme.PanelBack;
+        _split.Panel2.BackColor = Theme.PanelBack;
+        _split.SplitterWidth = 6;
+        Invalidate(true);
+    }
+
     private void WireEvents()
     {
         _split.SizeChanged += (_, _) =>
         {
-            if (_split.Width > 200)
-                _split.SplitterDistance = _split.Width / 2;
+            // Задаём 50/50 только один раз. Дальше SplitContainer сам
+            // сохраняет пропорцию, а ручное пересчитывание на каждом
+            // SizeChanged сбрасывало положение сплиттера и давало мигание.
+            if (_splitInitialized || _split.Width <= 200) return;
+            _split.SplitterDistance = _split.Width / 2;
+            _splitInitialized = true;
         };
+
+        _localPanel.PanelFocused += (_, _) => SyncActivePanel(remoteActive: false);
+        _remotePanel.PanelFocused += (_, _) => SyncActivePanel(remoteActive: true);
 
         _localPanel.NavigateRequested += LoadLocalDirectoryAsync;
         _localPanel.RefreshRequested += async (_, _) => await LoadLocalDirectoryAsync(_localPanel.CurrentPath);
@@ -142,6 +196,36 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         _btnMkdir.Click += async (_, _) => await CreateRemoteDirectoryAsync();
         _btnDelete.Click += async (_, _) => await DeleteSelectedRemoteAsync();
         _btnReconnect.Click += async (_, _) => await InitializeAsync();
+    }
+
+    private void SyncActivePanel(bool remoteActive)
+    {
+        if (_disposed) return;
+        _localPanel.SetActive(!remoteActive);
+        _remotePanel.SetActive(remoteActive);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+        bool hasModifiers = (keyData & (Keys.Control | Keys.Alt)) != Keys.None;
+
+        if (!hasModifiers && key == Keys.Tab && !_busy && !_disposed)
+        {
+            if (_localPanel.ContainsFocus)
+            {
+                _remotePanel.FocusPanel();
+                return true;
+            }
+
+            if (_remotePanel.ContainsFocus)
+            {
+                _localPanel.FocusPanel();
+                return true;
+            }
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private async Task OpenOrEditRemoteEntryAsync(FileEntryItem remoteEntry)
@@ -168,7 +252,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
 
         _busy = true;
         SetControlsEnabled(false);
-        SetStatus($"Открытие «{remoteEntry.Name}» в редакторе…", Theme.TextMuted);
+        SetStatus($"Открытие «{remoteEntry.Name}» в редакторе…", StatusTone.Muted);
 
         var readRes = await _sftp.ReadTextFileAsync(remoteEntry.FullPath, remoteEntry.Size, _cts.Token);
 
@@ -179,7 +263,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
 
         if (!readRes.Ok)
         {
-            SetStatus("Ошибка чтения файла: " + (readRes.Error ?? "неизвестная ошибка"), Theme.Danger);
+            SetStatus("Ошибка чтения файла: " + (readRes.Error ?? "неизвестная ошибка"), StatusTone.Danger);
             MessageBox.Show(this, "Не удалось открыть файл:\n" + readRes.Error,
                 "MySsh", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -210,7 +294,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         if (_openTabAction is not null)
         {
             _openTabAction(tab);
-            SetStatus($"Открыт в редакторе: «{remoteEntry.Name}»", Theme.TextPrimary);
+            SetStatus($"Открыт в редакторе: «{remoteEntry.Name}»", StatusTone.Normal);
         }
         else
         {
@@ -244,13 +328,14 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         _busy = true;
         SetControlsEnabled(false);
         _btnReconnect.Visible = false;
-        SetStatus($"Подключение SFTP к {_login}@{_host}:{_port}…", Theme.TextMuted);
+        SetStatus($"Подключение SFTP к {_login}@{_host}:{_port}…", StatusTone.Muted);
 
         string startLocal = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(startLocal) || !Directory.Exists(startLocal))
             startLocal = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
 
         await LoadLocalDirectoryAsync(startLocal);
+        if (_disposed) return;
 
         var connectResult = await _sftp.ConnectAsync(_host, _port, _login, _password, _cts.Token);
         if (_disposed) return;
@@ -260,7 +345,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
             _busy = false;
             SetControlsEnabled(true);
             _btnReconnect.Visible = true;
-            SetStatus("Ошибка SFTP: " + (connectResult.ErrorMessage ?? "Не удалось подключиться."), Theme.Danger);
+            SetStatus("Ошибка SFTP: " + (connectResult.ErrorMessage ?? "Не удалось подключиться."), StatusTone.Danger);
             return;
         }
 
@@ -268,27 +353,86 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         _busy = false;
         SetControlsEnabled(true);
         _btnReconnect.Visible = false;
-        SetStatus($"SFTP подключено: {_login}@{_host}:{_port}", Theme.TextPrimary);
+        SetStatus($"SFTP подключено: {_login}@{_host}:{_port}", StatusTone.Normal);
+        _remotePanel.FocusPanel();
+        SyncActivePanel(remoteActive: true);
     }
 
-    private Task LoadLocalDirectoryAsync(string path)
+    private async Task LoadLocalDirectoryAsync(string path)
     {
+        string target = string.IsNullOrWhiteSpace(path)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            : path;
+
+        if (string.IsNullOrWhiteSpace(target))
+            target = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+
+        int version = ++_localLoadVersion;
+        string? selectName = GetChildNameIfParent(_localPanel.CurrentPath, target, '\\', '/');
+
+        LocalListResult result;
         try
         {
-            string target = string.IsNullOrWhiteSpace(path)
-                ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-                : path;
-
-            if (!Directory.Exists(target))
+            // Перечисление файлов — потенциально долгая операция (большие
+            // каталоги, сетевые диски), поэтому не блокируем UI-поток.
+            result = await Task.Run(
+                () => EnumerateLocalDirectory(target, _cts.Token),
+                _cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed)
             {
-                SetStatus($"Локальная папка не найдена: {target}", Theme.Danger);
-                return Task.CompletedTask;
+                _localErrorShown = true;
+                SetStatus("Ошибка локальной ФС: " + ex.Message, StatusTone.Danger);
             }
+            return;
+        }
 
-            string? selectName = GetChildNameIfParent(_localPanel.CurrentPath, target, '\\', '/');
+        // Пока читали папку, пользователь мог перейти в другую — результат устарел.
+        if (_disposed || version != _localLoadVersion)
+            return;
 
-            var items = new List<FileEntryItem>();
-            var parent = Directory.GetParent(target);
+        if (!result.Ok)
+        {
+            _localErrorShown = true;
+            SetStatus("Ошибка локальной ФС: " + (result.Error ?? "не удалось прочитать папку"), StatusTone.Danger);
+            return;
+        }
+
+        _localPanel.SetEntries(target, result.Items, selectName);
+
+        if (result.Skipped > 0)
+        {
+            _localErrorShown = true;
+            SetStatus(
+                $"Прочитано не всё: пропущено элементов без доступа — {result.Skipped} («{target}»).",
+                StatusTone.Muted);
+        }
+        else if (_localErrorShown)
+        {
+            // Убираем залипшую ошибку после успешного перехода в другую папку.
+            _localErrorShown = false;
+            SetStatus($"Локальная папка: {target}", StatusTone.Muted);
+        }
+    }
+
+    private static LocalListResult EnumerateLocalDirectory(string target, CancellationToken cancellationToken)
+    {
+        var items = new List<FileEntryItem>();
+        int skipped = 0;
+
+        try
+        {
+            var dir = new DirectoryInfo(target);
+            if (!dir.Exists)
+                return new LocalListResult(false, [], 0, "папка не найдена");
+
+            var parent = dir.Parent;
             if (parent is not null)
             {
                 items.Add(new FileEntryItem
@@ -300,31 +444,48 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
                 });
             }
 
-            foreach (string dir in Directory.GetDirectories(target))
+            var options = new EnumerationOptions
             {
-                var di = new DirectoryInfo(dir);
-                items.Add(new FileEntryItem
-                {
-                    Name = di.Name,
-                    FullPath = di.FullName,
-                    IsDirectory = true,
-                    IsParentLink = false,
-                    LastWriteTime = di.LastWriteTimeUtc
-                });
-            }
+                // Отдельные недоступные элементы пропускаем через try/catch ниже,
+                // а недоступная корневая папка должна дать видимую ошибку.
+                IgnoreInaccessible = false,
+                RecurseSubdirectories = false,
+                ReturnSpecialDirectories = false,
+                AttributesToSkip = 0
+            };
 
-            foreach (string file in Directory.GetFiles(target))
+            foreach (FileSystemInfo info in dir.EnumerateFileSystemInfos("*", options))
             {
-                var fi = new FileInfo(file);
-                items.Add(new FileEntryItem
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
                 {
-                    Name = fi.Name,
-                    FullPath = fi.FullName,
-                    IsDirectory = false,
-                    IsParentLink = false,
-                    Size = fi.Length,
-                    LastWriteTime = fi.LastWriteTimeUtc
-                });
+                    if (info is DirectoryInfo directory)
+                    {
+                        items.Add(new FileEntryItem
+                        {
+                            Name = directory.Name,
+                            FullPath = directory.FullName,
+                            IsDirectory = true,
+                            IsParentLink = false,
+                            LastWriteTime = directory.LastWriteTimeUtc
+                        });
+                    }
+                    else if (info is FileInfo file)
+                    {
+                        items.Add(new FileEntryItem
+                        {
+                            Name = file.Name,
+                            FullPath = file.FullName,
+                            IsDirectory = false,
+                            IsParentLink = false,
+                            Size = file.Length,
+                            LastWriteTime = file.LastWriteTimeUtc
+                        });
+                    }
+                }
+                catch (UnauthorizedAccessException) { skipped++; }
+                catch (IOException) { skipped++; }
             }
 
             var sorted = items
@@ -332,15 +493,35 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            _localPanel.SetEntries(target, sorted, selectName);
+            return new LocalListResult(true, sorted, skipped, null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new LocalListResult(false, [], skipped, $"нет доступа к папке «{target}»");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new LocalListResult(false, [], skipped, "папка не найдена");
+        }
+        catch (IOException ex)
+        {
+            return new LocalListResult(false, [], skipped, ex.Message);
         }
         catch (Exception ex)
         {
-            SetStatus("Ошибка локальной ФС: " + ex.Message, Theme.Danger);
+            return new LocalListResult(false, [], skipped, ex.Message);
         }
-
-        return Task.CompletedTask;
     }
+
+    private readonly record struct LocalListResult(
+        bool Ok,
+        List<FileEntryItem> Items,
+        int Skipped,
+        string? Error);
 
     private async Task LoadRemoteDirectoryAsync(string path)
     {
@@ -352,7 +533,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
 
         if (!res.Ok)
         {
-            SetStatus("Ошибка каталога сервера: " + (res.Error ?? "неизвестная ошибка"), Theme.Danger);
+            SetStatus("Ошибка каталога сервера: " + (res.Error ?? "неизвестная ошибка"), StatusTone.Danger);
             return;
         }
 
@@ -450,7 +631,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         SetControlsEnabled(false);
         _progress.Value = 0;
         _progress.Visible = true;
-        SetStatus(label, Theme.TextMuted);
+        SetStatus(label, StatusTone.Muted);
 
         var progress = new Progress<double>(pct =>
         {
@@ -465,9 +646,9 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         SetControlsEnabled(true);
 
         if (result.Success)
-            SetStatus("Передача завершена.", Theme.TextPrimary);
+            SetStatus("Передача завершена.", StatusTone.Normal);
         else
-            SetStatus("Ошибка передачи: " + (result.ErrorMessage ?? "неизвестная ошибка"), Theme.Danger);
+            SetStatus("Ошибка передачи: " + (result.ErrorMessage ?? "неизвестная ошибка"), StatusTone.Danger);
     }
 
     private async Task CreateRemoteDirectoryAsync()
@@ -482,11 +663,11 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         if (res.Success)
         {
             await LoadRemoteDirectoryAsync(_remotePanel.CurrentPath);
-            SetStatus($"Создана папка «{name.Trim()}».", Theme.TextPrimary);
+            SetStatus($"Создана папка «{name.Trim()}».", StatusTone.Normal);
         }
         else
         {
-            SetStatus("Не удалось создать папку: " + res.ErrorMessage, Theme.Danger);
+            SetStatus("Не удалось создать папку: " + res.ErrorMessage, StatusTone.Danger);
         }
     }
 
@@ -516,7 +697,7 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
 
             if (!res.Success)
             {
-                SetStatus($"Ошибка удаления «{item.Name}»: {res.ErrorMessage}", Theme.Danger);
+                SetStatus($"Ошибка удаления «{item.Name}»: {res.ErrorMessage}", StatusTone.Danger);
                 break;
             }
         }
@@ -552,21 +733,20 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         var ok = new FlatButton
         {
             Text = "ОК",
-            NormalColor = Theme.Accent,
-            HoverColor = Theme.AccentHover,
-            BackColor = Theme.Accent,
+            Variant = ButtonVariant.Primary,
             DialogResult = DialogResult.OK,
             Location = new Point(166, 90),
             Width = 86,
-            Height = 32
+            Height = 34
         };
         var cancel = new FlatButton
         {
             Text = "Отмена",
+            Variant = ButtonVariant.Secondary,
             DialogResult = DialogResult.Cancel,
             Location = new Point(260, 90),
             Width = 86,
-            Height = 32
+            Height = 34
         };
 
         dlg.Controls.AddRange([lbl, tb, ok, cancel]);
@@ -586,17 +766,18 @@ public sealed class SftpSessionTabControl : UserControl, IDisposable
         _remotePanel.Enabled = enabled;
     }
 
-    private void SetStatus(string text, Color color)
+    private void SetStatus(string text, StatusTone tone)
     {
         if (_disposed || IsDisposed) return;
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetStatus(text, color));
+            BeginInvoke(() => SetStatus(text, tone));
             return;
         }
 
+        _statusTone = tone;
         _lblStatus.Text = text;
-        _lblStatus.ForeColor = color;
+        _lblStatus.ForeColor = Theme.StatusColor(tone);
         StatusChanged?.Invoke(this, text);
     }
 

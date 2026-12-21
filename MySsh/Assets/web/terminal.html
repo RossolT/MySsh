@@ -33,6 +33,12 @@
 			scrollbar-width: thin;
 			scrollbar-color: #3a3f4b #1e2024;
 			}
+			/* Фон прокручиваемой области берём у терминала, иначе снизу
+			   остаётся чёрная полоса из стандартного xterm.css. */
+			.xterm .xterm-viewport,
+			.xterm .xterm-screen {
+			background-color: transparent !important;
+			}
 		</style>
 	</head>
 	<body>

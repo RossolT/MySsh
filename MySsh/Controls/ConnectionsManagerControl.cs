@@ -6,8 +6,8 @@ using MySsh.Storage;
 
 namespace MySsh.Controls;
 
-/// <summary>Содержимое вкладки №0: список сохранённых подключений.</summary>
-public sealed class ConnectionsManagerControl : UserControl
+/// <summary>Содержимое вкладки №0: карточка с таблицей сохранённых подключений.</summary>
+public sealed class ConnectionsManagerControl : UserControl, IThemeAware
 {
     private static readonly JsonSerializerOptions ExportJsonOptions = new()
     {
@@ -16,9 +16,11 @@ public sealed class ConnectionsManagerControl : UserControl
 
     private readonly MainForm _mainForm;
     private readonly ProfileStore _store = new();
-    private List<ConnectionProfile> _profiles = new();
+    private List<ConnectionProfile> _profiles = [];
 
-    private readonly ListView _list = new();
+    private readonly RoundedPanel _card = new();
+    private readonly ConnectionsGrid _grid = new();
+    private readonly Panel _statusPanel = new();
     private readonly Label _status = new();
 
     public ConnectionsManagerControl(MainForm mainForm)
@@ -26,128 +28,94 @@ public sealed class ConnectionsManagerControl : UserControl
         _mainForm = mainForm;
         Dock = DockStyle.Fill;
         BackColor = Theme.WindowBack;
-        Padding = new Padding(12);
+        ForeColor = Theme.TextPrimary;
+        Font = new Font("Segoe UI", 10f);
+        Padding = new Padding(0);
 
-        // --- Заголовок ---
-        var title = new Label
+        // --- Карточка с таблицей ---
+        _card.Dock = DockStyle.Fill;
+        _card.CornerRadius = 14;
+        _card.BackColor = Theme.CardBack;
+        _card.BorderColor = Theme.CardBorder;
+        _card.Padding = new Padding(1);
+
+        _grid.Dock = DockStyle.Fill;
+        _grid.ProfileActivated += (_, profile) =>
         {
-            Text = "Сохранённые подключения",
-            ForeColor = Theme.TextPrimary,
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
-            Dock = DockStyle.Top,
-            Height = 40,
-            TextAlign = ContentAlignment.MiddleLeft
+            _grid.SelectProfileById(profile.Id);
+            ConnectSelected();
         };
+        _grid.MenuRequested += (_, profile) => ShowRowMenu(profile);
 
-        // --- Кнопки ---
-        var buttons = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 44,
-            FlowDirection = FlowDirection.LeftToRight,
-            Padding = new Padding(0, 6, 0, 6)
-        };
-
-        var add = MakeButton("Добавить", Theme.Accent);
-        var edit = MakeButton("Изменить");
-        var remove = MakeButton("Удалить");
-        var open = MakeButton("Подключиться");
-        var openSftp = MakeButton("Открыть SFTP");
-        var exportBtn = MakeButton("Экспорт");
-        var importBtn = MakeButton("Импорт");
-        remove.NormalColor = Theme.InputBack;
-        remove.BackColor = Theme.InputBack;
-        remove.ForeColor = Theme.Danger;
-
-        add.Click += (_, _) => AddProfile();
-        edit.Click += (_, _) => EditProfile();
-        remove.Click += (_, _) => RemoveProfile();
-        open.Click += (_, _) => OpenSelected();
-        openSftp.Click += (_, _) => OpenSelectedAsSftp();
-        exportBtn.Click += async (_, _) => await ExportProfilesAsync();
-        importBtn.Click += (_, _) => ImportProfiles();
-
-        buttons.Controls.AddRange(new Control[] { add, edit, remove, open, openSftp, exportBtn, importBtn });
-
-        // --- Список ---
-        _list.Dock = DockStyle.Fill;
-        _list.View = View.Details;
-        _list.FullRowSelect = true;
-        _list.MultiSelect = false;
-        _list.HideSelection = false;
-        _list.BackColor = Theme.PanelBack;
-        _list.ForeColor = Theme.TextPrimary;
-        _list.BorderStyle = BorderStyle.None;
-        _list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-        _list.Columns.Add("Название", 240);
-        _list.Columns.Add("Хост", 220);
-        _list.Columns.Add("Логин", 160);
-        _list.Columns.Add("Тип", 90);
-        _list.DoubleClick += (_, _) => OpenSelected();
-
-        // --- Статус ---
-        _status.Dock = DockStyle.Bottom;
-        _status.Height = 24;
+        _status.Dock = DockStyle.Fill;
         _status.ForeColor = Theme.TextMuted;
+        _status.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+        _status.Padding = new Padding(14, 0, 12, 0);
+        _status.AutoEllipsis = true;
 
-        // Порядок добавления важен для Dock: Fill добавляется последним по z-порядку.
-        Controls.Add(_list);
-        Controls.Add(buttons);
-        Controls.Add(title);
-        Controls.Add(_status);
+        _statusPanel.Dock = DockStyle.Bottom;
+        _statusPanel.Height = 34;
+        _statusPanel.BackColor = Theme.CardBack;
+        _statusPanel.Controls.Add(_status);
 
-        ReloadProfiles();
-    }
+        // В WinForms Dock.Fill добавляется в Controls первым, Dock.Bottom — после него.
+        _card.Controls.Add(_grid);
+        _card.Controls.Add(_statusPanel);
+        Controls.Add(_card);
 
-    private static FlatButton MakeButton(string text, Color? accent = null)
-    {
-        var b = new FlatButton
-        {
-            Text = text,
-            Width = 120,
-            Margin = new Padding(0, 0, 8, 0)
-        };
-        if (accent is { } c)
-        {
-            b.NormalColor = c;
-            b.HoverColor = Theme.AccentHover;
-            b.BackColor = c;
-        }
-        return b;
-    }
-
-    private void ReloadProfiles()
-    {
         _profiles = _store.Load();
         RefreshList();
     }
 
-    private void RefreshList()
+    public void ApplyTheme()
     {
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var p in _profiles)
-        {
-            var item = new ListViewItem(p.Name)
-            {
-                Tag = p
-            };
-            item.SubItems.Add(p.Host);
-            item.SubItems.Add(p.Login);
-            item.SubItems.Add(p.Kind == ConnectionKind.Sftp ? "SFTP" : "SSH");
-            _list.Items.Add(item);
-        }
-        _list.EndUpdate();
-
-        _status.Text = _profiles.Count == 0
-            ? "Нет сохранённых подключений. Нажмите «Добавить»."
-            : $"Всего подключений: {_profiles.Count}";
+        BackColor = Theme.WindowBack;
+        ForeColor = Theme.TextPrimary;
+        _card.BackColor = Theme.CardBack;
+        _card.BorderColor = Theme.CardBorder;
+        _statusPanel.BackColor = Theme.CardBack;
+        _status.ForeColor = Theme.TextMuted;
+        _grid.ApplyTheme();
+        Invalidate(true);
     }
 
-    private ConnectionProfile? Selected =>
-        _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as ConnectionProfile : null;
+    private ConnectionProfile? Selected => _grid.SelectedProfile;
 
-    private async Task ExportProfilesAsync()
+    private void RefreshList(Guid? selectId = null)
+    {
+        Guid? keepId = selectId ?? Selected?.Id;
+        _grid.SetProfiles(_profiles, keepId);
+
+        int sshCount = _profiles.Count(p => p.Kind == ConnectionKind.Ssh);
+        int sftpCount = _profiles.Count(p => p.Kind == ConnectionKind.Sftp);
+
+        _status.Text = _profiles.Count == 0
+            ? "Нет сохранённых подключений. Нажмите «Новое подключение» в боковой панели."
+            : $"Всего подключений: {_profiles.Count}  ·  SSH: {sshCount}  ·  SFTP: {sftpCount}";
+    }
+
+    private void ShowRowMenu(ConnectionProfile profile)
+    {
+        _grid.SelectProfileById(profile.Id);
+
+        var menu = Ui.CreateMenu();
+        menu.Items.Add(Ui.CreateMenuItem("Подключиться", ConnectSelected));
+        menu.Items.Add(Ui.CreateMenuItem("Открыть SFTP", OpenSftpSelected));
+        menu.Items.Add(Ui.CreateMenuItem("Изменить профиль…", EditProfile));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Ui.CreateMenuItem("Удалить", RemoveProfile, danger: true));
+        menu.Closed += (_, _) =>
+        {
+            if (!IsDisposed && IsHandleCreated)
+                BeginInvoke(menu.Dispose);
+            else
+                menu.Dispose();
+        };
+        menu.Show(Cursor.Position);
+    }
+
+    public async Task ExportProfilesAsync()
     {
         if (_profiles.Count == 0)
         {
@@ -190,7 +158,7 @@ public sealed class ConnectionsManagerControl : UserControl
 
             string json = JsonSerializer.Serialize(_profiles, ExportJsonOptions);
             File.WriteAllText(dlg.FileName, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            _status.Text = $"Экспортировано подключений: {_profiles.Count} -> {Path.GetFileName(dlg.FileName)}";
+            _status.Text = $"Экспортировано подключений: {_profiles.Count} → {Path.GetFileName(dlg.FileName)}";
         }
         catch (Exception ex)
         {
@@ -199,7 +167,7 @@ public sealed class ConnectionsManagerControl : UserControl
         }
     }
 
-    private void ImportProfiles()
+    public void ImportProfiles()
     {
         using var dlg = new OpenFileDialog
         {
@@ -256,7 +224,7 @@ public sealed class ConnectionsManagerControl : UserControl
         }
     }
 
-    private void AddProfile()
+    public void AddProfile()
     {
         using var dlg = new ConnectionEditDialog();
         if (dlg.ShowDialog(this) != DialogResult.OK)
@@ -270,10 +238,10 @@ public sealed class ConnectionsManagerControl : UserControl
         }
 
         _profiles.Add(dlg.Profile);
-        Persist();
+        Persist(dlg.Profile.Id);
     }
 
-    private void EditProfile()
+    public void EditProfile()
     {
         var selected = Selected;
         if (selected is null)
@@ -290,10 +258,10 @@ public sealed class ConnectionsManagerControl : UserControl
         if (index >= 0)
             _profiles[index] = dlg.Profile;
 
-        Persist();
+        Persist(dlg.Profile.Id);
     }
 
-    private void RemoveProfile()
+    public void RemoveProfile()
     {
         var selected = Selected;
         if (selected is null)
@@ -309,8 +277,32 @@ public sealed class ConnectionsManagerControl : UserControl
         if (answer != DialogResult.Yes)
             return;
 
+        int removedIndex = _profiles.FindIndex(p => p.Id == selected.Id);
         _profiles.RemoveAll(p => p.Id == selected.Id);
-        Persist();
+
+        Guid? nextSelection = null;
+        if (_profiles.Count > 0)
+            nextSelection = _profiles[Math.Clamp(removedIndex, 0, _profiles.Count - 1)].Id;
+
+        Persist(nextSelection);
+    }
+
+    public void MoveSelected(int delta)
+    {
+        var selected = Selected;
+        if (selected is null || delta == 0)
+        {
+            NotifySelect();
+            return;
+        }
+
+        int index = _profiles.FindIndex(p => p.Id == selected.Id);
+        int neighborIndex = index + delta;
+        if (index < 0 || neighborIndex < 0 || neighborIndex >= _profiles.Count)
+            return;
+
+        (_profiles[index], _profiles[neighborIndex]) = (_profiles[neighborIndex], _profiles[index]);
+        Persist(selected.Id);
     }
 
     private string? ResolvePassword(ConnectionProfile profile)
@@ -328,7 +320,7 @@ public sealed class ConnectionsManagerControl : UserControl
         return password;
     }
 
-    private void OpenSelected()
+    public void ConnectSelected()
     {
         var selected = Selected;
         if (selected is null)
@@ -342,16 +334,12 @@ public sealed class ConnectionsManagerControl : UserControl
             return;
 
         if (selected.Kind == ConnectionKind.Ssh)
-        {
             OpenSshTab(selected, password);
-        }
         else
-        {
             OpenSftpTab(selected, password);
-        }
     }
 
-    private void OpenSelectedAsSftp()
+    public void OpenSftpSelected()
     {
         var selected = Selected;
         if (selected is null)
@@ -405,12 +393,12 @@ public sealed class ConnectionsManagerControl : UserControl
         _mainForm.AddSessionTab(tab);
     }
 
-    private void Persist()
+    private void Persist(Guid? selectId = null)
     {
         try
         {
             _store.Save(_profiles);
-            RefreshList();
+            RefreshList(selectId);
         }
         catch (IOException ex)
         {

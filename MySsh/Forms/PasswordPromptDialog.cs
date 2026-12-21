@@ -38,8 +38,9 @@ public sealed class PasswordPromptDialog : Form
         var ok = new FlatButton
         {
             Text = "Подключиться",
-            NormalColor = Theme.Accent,
-            HoverColor = Theme.AccentHover,
+            Variant = ButtonVariant.Primary,
+            BoldText = true,
+            CornerRadius = 8,
             DialogResult = DialogResult.OK,
             Location = new Point(ClientSize.Width - 220, 90),
             Width = 130
@@ -48,6 +49,8 @@ public sealed class PasswordPromptDialog : Form
         var cancel = new FlatButton
         {
             Text = "Отмена",
+            Variant = ButtonVariant.Secondary,
+            CornerRadius = 8,
             DialogResult = DialogResult.Cancel,
             Location = new Point(ClientSize.Width - 82, 90),
             Width = 66

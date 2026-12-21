@@ -110,8 +110,8 @@ public sealed class ConnectionEditDialog : Form
         Controls.Add(kindGroup);
         y += groupHeight + 14;
 
-        const int btnWidth = 104;
-        const int cancelWidth = 96;
+        const int btnWidth = 132;
+        const int cancelWidth = 104;
         const int btnGap = 8;
         int btnHeight = Math.Max(32, Font.Height + 12);
         int rightEdge = padX + fieldWidth;
@@ -119,6 +119,7 @@ public sealed class ConnectionEditDialog : Form
         var cancel = new FlatButton
         {
             Text = "Отмена",
+            Variant = ButtonVariant.Secondary,
             DialogResult = DialogResult.Cancel,
             Location = new Point(rightEdge - cancelWidth, y),
             Width = cancelWidth,
@@ -128,8 +129,9 @@ public sealed class ConnectionEditDialog : Form
         var ok = new FlatButton
         {
             Text = "Сохранить",
-            NormalColor = Theme.Accent,
-            HoverColor = Theme.AccentHover,
+            Glyph = Ui.GlyphSave,
+            Variant = ButtonVariant.Primary,
+            BoldText = true,
             DialogResult = DialogResult.OK,
             Location = new Point(cancel.Left - btnGap - btnWidth, y),
             Width = btnWidth,

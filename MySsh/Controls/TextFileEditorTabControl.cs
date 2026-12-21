@@ -5,13 +5,8 @@ using MySsh.Services;
 namespace MySsh.Controls;
 
 /// <summary>Вкладка редактирования удалённого текстового файла по SFTP.</summary>
-public sealed class TextFileEditorTabControl : UserControl, IDisposable
+public sealed class TextFileEditorTabControl : UserControl, IDisposable, IThemeAware
 {
-    private static readonly Style CommentStyle = new TextStyle(Brushes.SeaGreen, null, FontStyle.Italic);
-    private static readonly Style StringStyle = new TextStyle(Brushes.Firebrick, null, FontStyle.Regular);
-    private static readonly Style NumberStyle = new TextStyle(Brushes.MediumBlue, null, FontStyle.Regular);
-    private static readonly Style KeyOrCommandStyle = new TextStyle(Brushes.DarkSlateBlue, null, FontStyle.Bold);
-
     private static readonly Regex HashCommentRegex = new(@"#[^\r\n]*", RegexOptions.Compiled);
     private static readonly Regex QuotedStringRegex = new(@"""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'", RegexOptions.Compiled);
     private static readonly Regex NumberRegex = new(@"\b\d+(?:\.\d+)?\b", RegexOptions.Compiled);
@@ -21,6 +16,18 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
         @"\b(?:if|then|else|elif|fi|for|while|do|done|case|esac|function|in|export|local|return|exit)\b",
         RegexOptions.Compiled);
 
+    // Стили подсветки создаются под текущую тему и перекрашиваются при её смене.
+    private readonly TextStyle _commentStyle = MakeStyle(Theme.EditorComment, FontStyle.Italic);
+    private readonly TextStyle _stringStyle = MakeStyle(Theme.EditorString);
+    private readonly TextStyle _numberStyle = MakeStyle(Theme.EditorNumber);
+    private readonly TextStyle _keywordStyle = MakeStyle(Theme.EditorKeyword);
+    private readonly TextStyle _keyStyle = MakeStyle(Theme.EditorKey);
+    private readonly TextStyle _typeStyle = MakeStyle(Theme.EditorType);
+    private readonly TextStyle _functionStyle = MakeStyle(Theme.EditorFunction);
+    private readonly TextStyle _variableStyle = MakeStyle(Theme.EditorVariable);
+    private readonly TextStyle _bracketStyle = MakeStyle(Theme.EditorBracket);
+    private readonly List<Brush> _retiredBrushes = [];
+
     private readonly string _remotePath;
     private readonly string _extension;
     private readonly Func<string, CancellationToken, Task<SftpOperationResult>> _saveContentAsync;
@@ -28,9 +35,10 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
 
     private readonly Panel _topBar = new();
     private readonly Label _lblStatus = new();
-    private readonly FlatButton _btnSave = new() { Text = "Сохранить", Width = 110, Height = 28 };
-    private readonly FlatButton _btnWrap = new() { Text = "Перенос: Вкл", Width = 115, Height = 28 };
-    private readonly FlatButton _btnClose = new() { Text = "Закрыть", Width = 95, Height = 28 };
+    private readonly FlowLayoutPanel _actionsPanel = new();
+    private readonly FlatButton _btnSave = new() { Text = "Сохранить", Width = 130, Height = 32 };
+    private readonly FlatButton _btnWrap = new() { Text = "Перенос: вкл", Width = 152, Height = 32 };
+    private readonly FlatButton _btnClose = new() { Text = "Закрыть", Width = 114, Height = 32 };
 
     private readonly FastColoredTextBox _editor = new();
     private ContextMenuStrip? _editorContextMenu;
@@ -38,9 +46,13 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
     private string _lastSavedText;
     private bool _isSaving;
     private bool _disposed;
+    private StatusTone _statusTone = StatusTone.Muted;
 
     public event EventHandler<string>? StatusChanged;
     public event EventHandler? FileSaved;
+
+    private static TextStyle MakeStyle(Color color, FontStyle style = FontStyle.Regular) =>
+        new(new SolidBrush(color), null, style);
 
     public TextFileEditorTabControl(
         string remotePath,
@@ -69,27 +81,45 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
     private void BuildLayout()
     {
         _topBar.Dock = DockStyle.Top;
-        _topBar.Height = 40;
+        _topBar.Height = 44;
         _topBar.BackColor = Theme.PanelBack;
-        _topBar.Padding = new Padding(10, 6, 10, 6);
+        _topBar.Padding = new Padding(12, 6, 10, 6);
 
-        _btnClose.Dock = DockStyle.Right;
-        _btnWrap.Dock = DockStyle.Right;
+        _actionsPanel.AutoSize = true;
+        _actionsPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _actionsPanel.WrapContents = false;
+        _actionsPanel.FlowDirection = FlowDirection.LeftToRight;
+        _actionsPanel.BackColor = Theme.PanelBack;
+        _actionsPanel.Margin = Padding.Empty;
+        _actionsPanel.Padding = Padding.Empty;
+        _actionsPanel.Dock = DockStyle.Right;
 
-        _btnSave.Dock = DockStyle.Right;
-        _btnSave.NormalColor = Theme.Accent;
-        _btnSave.HoverColor = Theme.AccentHover;
-        _btnSave.BackColor = Theme.Accent;
+        _btnSave.Variant = ButtonVariant.Primary;
+        _btnSave.Glyph = Ui.GlyphSave;
+        _btnSave.BoldText = true;
+        _btnSave.CornerRadius = 8;
+        _btnSave.Margin = new Padding(0, 0, 6, 0);
+
+        _btnWrap.Variant = ButtonVariant.Secondary;
+        _btnWrap.Glyph = Ui.GlyphSwitch;
+        _btnWrap.CornerRadius = 8;
+        _btnWrap.Margin = new Padding(0, 0, 6, 0);
+
+        _btnClose.Variant = ButtonVariant.Secondary;
+        _btnClose.Glyph = Ui.GlyphClose;
+        _btnClose.CornerRadius = 8;
+        _btnClose.Margin = Padding.Empty;
+
+        _actionsPanel.Controls.AddRange([_btnSave, _btnWrap, _btnClose]);
 
         _lblStatus.Dock = DockStyle.Fill;
         _lblStatus.TextAlign = ContentAlignment.MiddleLeft;
         _lblStatus.ForeColor = Theme.TextMuted;
+        _lblStatus.AutoEllipsis = true;
         _lblStatus.Text = $"Файл: {_remotePath}";
 
         _topBar.Controls.Add(_lblStatus);
-        _topBar.Controls.Add(_btnClose);
-        _topBar.Controls.Add(_btnWrap);
-        _topBar.Controls.Add(_btnSave);
+        _topBar.Controls.Add(_actionsPanel);
 
         _editor.Dock = DockStyle.Fill;
 
@@ -100,20 +130,120 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
     private void ConfigureEditor(string remotePath, string normalizedContent)
     {
         _editor.Font = new Font("Consolas", 10.5f);
-        _editor.BackColor = Color.White;
-        _editor.ForeColor = Color.FromArgb(30, 32, 36);
-        _editor.CurrentLineColor = Color.FromArgb(240, 245, 255);
-        _editor.SelectionColor = Color.FromArgb(185, 215, 255);
-        _editor.LineNumberColor = Color.FromArgb(120, 126, 134);
-        _editor.IndentBackColor = Color.FromArgb(245, 246, 248);
+        _editor.BackColor = Theme.EditorBack;
+        _editor.ForeColor = Theme.EditorFore;
+        _editor.CurrentLineColor = Theme.EditorCurrentLine;
+        _editor.SelectionColor = Theme.EditorSelection;
+        _editor.LineNumberColor = Theme.EditorLineNumber;
+        _editor.IndentBackColor = Theme.EditorBack;
+        _editor.PaddingBackColor = Theme.EditorBack;
+        _editor.CaretColor = Theme.EditorCaret;
+        _editor.TextAreaBorderColor = Theme.Border;
         _editor.ShowLineNumbers = true;
         _editor.WordWrap = true;
         _editor.Language = DetectLanguage(_extension);
+        ApplySyntaxPalette();
         _editor.Text = normalizedContent.Replace("\r\n", "\n");
         _editor.ClearUndo();
 
         _editorContextMenu = CreateEditorContextMenu();
         _editor.ContextMenuStrip = _editorContextMenu;
+        StyleEditorMenu();
+    }
+
+    public void ApplyTheme()
+    {
+        if (IsDisposed) return;
+
+        BackColor = Theme.WindowBack;
+        ForeColor = Theme.TextPrimary;
+        _topBar.BackColor = Theme.PanelBack;
+        _actionsPanel.BackColor = Theme.PanelBack;
+        _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
+
+        _editor.BackColor = Theme.EditorBack;
+        _editor.ForeColor = Theme.EditorFore;
+        _editor.CurrentLineColor = Theme.EditorCurrentLine;
+        _editor.SelectionColor = Theme.EditorSelection;
+        _editor.LineNumberColor = Theme.EditorLineNumber;
+        _editor.IndentBackColor = Theme.EditorBack;
+        _editor.PaddingBackColor = Theme.EditorBack;
+        _editor.CaretColor = Theme.EditorCaret;
+        _editor.TextAreaBorderColor = Theme.Border;
+
+        RecolorSyntaxStyles();
+        ApplySyntaxPalette();
+        StyleEditorMenu();
+        _editor.Refresh();
+        Invalidate(true);
+    }
+
+    private void RecolorSyntaxStyles()
+    {
+        Recolor(_commentStyle, Theme.EditorComment);
+        Recolor(_stringStyle, Theme.EditorString);
+        Recolor(_numberStyle, Theme.EditorNumber);
+        Recolor(_keywordStyle, Theme.EditorKeyword);
+        Recolor(_keyStyle, Theme.EditorKey);
+        Recolor(_typeStyle, Theme.EditorType);
+        Recolor(_functionStyle, Theme.EditorFunction);
+        Recolor(_variableStyle, Theme.EditorVariable);
+        Recolor(_bracketStyle, Theme.EditorBracket);
+    }
+
+    private void Recolor(TextStyle style, Color color)
+    {
+        if (style.ForeBrush is not null)
+            _retiredBrushes.Add(style.ForeBrush);
+        style.ForeBrush = new SolidBrush(color);
+    }
+
+    private void StyleEditorMenu()
+    {
+        if (_editorContextMenu is null) return;
+        _editorContextMenu.BackColor = Theme.EditorMenuBack;
+        _editorContextMenu.ForeColor = Theme.TextPrimary;
+    }
+
+    /// <summary>
+    /// Привычная тёмная палитра в духе VS Code Dark+ для встроенных
+    /// подсветок FastColoredTextBox (C#, JS, HTML, XML, SQL, PHP, Lua).
+    /// </summary>
+    private void ApplySyntaxPalette()
+    {
+        var highlighter = _editor.SyntaxHighlighter;
+        if (highlighter is null) return;
+
+        highlighter.KeywordStyle = _keywordStyle;
+        highlighter.KeywordStyle2 = _keywordStyle;
+        highlighter.KeywordStyle3 = _keywordStyle;
+        highlighter.StatementsStyle = _keywordStyle;
+        highlighter.ClassNameStyle = _typeStyle;
+        highlighter.TypesStyle = _typeStyle;
+        highlighter.FunctionsStyle = _functionStyle;
+        highlighter.VariableStyle = _variableStyle;
+        highlighter.StringStyle = _stringStyle;
+        highlighter.NumberStyle = _numberStyle;
+        highlighter.CommentStyle = _commentStyle;
+        highlighter.CommentTagStyle = _commentStyle;
+
+        highlighter.AttributeStyle = _variableStyle;
+        highlighter.AttributeValueStyle = _stringStyle;
+        highlighter.TagBracketStyle = _bracketStyle;
+        highlighter.TagNameStyle = _keywordStyle;
+        highlighter.HtmlEntityStyle = _numberStyle;
+
+        highlighter.XmlAttributeStyle = _variableStyle;
+        highlighter.XmlAttributeValueStyle = _stringStyle;
+        highlighter.XmlTagBracketStyle = _bracketStyle;
+        highlighter.XmlTagNameStyle = _keywordStyle;
+        highlighter.XmlEntityStyle = _numberStyle;
+        highlighter.XmlCDataStyle = _commentStyle;
+
+        highlighter.AssemblyRegisterStyle = _variableStyle;
+        highlighter.BatchSymbolStyle1 = _variableStyle;
+        highlighter.BatchSymbolStyle2 = _numberStyle;
+        highlighter.BatchSymbolStyle3 = _keywordStyle;
     }
 
     private ContextMenuStrip CreateEditorContextMenu()
@@ -197,7 +327,7 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
         _btnWrap.Click += (_, _) =>
         {
             _editor.WordWrap = !_editor.WordWrap;
-            _btnWrap.Text = _editor.WordWrap ? "Перенос: Вкл" : "Перенос: Выкл";
+            _btnWrap.Text = _editor.WordWrap ? "Перенос: вкл" : "Перенос: выкл";
         };
 
         _btnClose.Click += (_, _) => RequestClose();
@@ -216,38 +346,38 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
             return;
 
         var range = _editor.Range;
-        range.ClearStyle(CommentStyle, StringStyle, NumberStyle, KeyOrCommandStyle);
+        range.ClearStyle(_commentStyle, _stringStyle, _numberStyle, _keyStyle, _keywordStyle);
 
         if (isJson)
         {
-            range.SetStyle(StringStyle, QuotedStringRegex);
-            range.SetStyle(KeyOrCommandStyle, JsonKeyRegex);
-            range.SetStyle(NumberStyle, NumberRegex);
+            range.SetStyle(_stringStyle, QuotedStringRegex);
+            range.SetStyle(_keyStyle, JsonKeyRegex);
+            range.SetStyle(_numberStyle, NumberRegex);
             return;
         }
 
         if (isConfig)
         {
-            range.SetStyle(KeyOrCommandStyle, IniKeyRegex);
-            range.SetStyle(StringStyle, QuotedStringRegex);
-            range.SetStyle(NumberStyle, NumberRegex);
-            range.SetStyle(CommentStyle, HashCommentRegex);
+            range.SetStyle(_keyStyle, IniKeyRegex);
+            range.SetStyle(_stringStyle, QuotedStringRegex);
+            range.SetStyle(_numberStyle, NumberRegex);
+            range.SetStyle(_commentStyle, HashCommentRegex);
             return;
         }
 
         if (isShell)
         {
-            range.SetStyle(KeyOrCommandStyle, ShellKeywordRegex);
-            range.SetStyle(StringStyle, QuotedStringRegex);
-            range.SetStyle(NumberStyle, NumberRegex);
-            range.SetStyle(CommentStyle, HashCommentRegex);
+            range.SetStyle(_keywordStyle, ShellKeywordRegex);
+            range.SetStyle(_stringStyle, QuotedStringRegex);
+            range.SetStyle(_numberStyle, NumberRegex);
+            range.SetStyle(_commentStyle, HashCommentRegex);
             return;
         }
 
         // Для прочих текстовых файлов и конфигов подсвечиваем строки, числа и комментарии '#'.
-        range.SetStyle(StringStyle, QuotedStringRegex);
-        range.SetStyle(NumberStyle, NumberRegex);
-        range.SetStyle(CommentStyle, HashCommentRegex);
+        range.SetStyle(_stringStyle, QuotedStringRegex);
+        range.SetStyle(_numberStyle, NumberRegex);
+        range.SetStyle(_commentStyle, HashCommentRegex);
     }
 
     private void UpdateDirtyState()
@@ -262,6 +392,8 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
             ? $"Изменён: {_remotePath} (Ctrl+S — сохранить)"
             : $"Файл: {_remotePath} (Ctrl+S — сохранить, Ctrl+F — поиск)";
 
+        _statusTone = dirty ? StatusTone.Accent : StatusTone.Muted;
+        _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
         _lblStatus.Text = status;
         StatusChanged?.Invoke(this, status);
     }
@@ -273,7 +405,8 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
         _isSaving = true;
         _btnSave.Enabled = false;
         _btnClose.Enabled = false;
-        _lblStatus.ForeColor = Theme.TextMuted;
+        _statusTone = StatusTone.Muted;
+        _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
         _lblStatus.Text = $"Сохранение «{_remotePath}»…";
 
         try
@@ -286,7 +419,8 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
 
             if (!res.Success)
             {
-                _lblStatus.ForeColor = Theme.Danger;
+                _statusTone = StatusTone.Danger;
+                _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
                 _lblStatus.Text = "Ошибка сохранения: " + (res.ErrorMessage ?? "неизвестная ошибка");
                 MessageBox.Show(this, "Не удалось сохранить файл:\n" + res.ErrorMessage,
                     "MySsh", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -294,14 +428,16 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
             }
 
             _lastSavedText = normalized;
-            _lblStatus.ForeColor = Theme.TextPrimary;
+            _statusTone = StatusTone.Normal;
+            _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
             _lblStatus.Text = $"Сохранено: {_remotePath}";
             FileSaved?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
             if (_disposed) return;
-            _lblStatus.ForeColor = Theme.Danger;
+            _statusTone = StatusTone.Danger;
+            _lblStatus.ForeColor = Theme.StatusColor(_statusTone);
             _lblStatus.Text = "Ошибка сохранения";
             MessageBox.Show(this, "Не удалось сохранить файл:\n" + ex.Message,
                 "MySsh", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -345,6 +481,20 @@ public sealed class TextFileEditorTabControl : UserControl, IDisposable
             _editor.ContextMenuStrip = null;
             _editorContextMenu?.Dispose();
             _editor.Dispose();
+
+            foreach (var brush in _retiredBrushes)
+                brush.Dispose();
+            _retiredBrushes.Clear();
+
+            _commentStyle.Dispose();
+            _stringStyle.Dispose();
+            _numberStyle.Dispose();
+            _keywordStyle.Dispose();
+            _keyStyle.Dispose();
+            _typeStyle.Dispose();
+            _functionStyle.Dispose();
+            _variableStyle.Dispose();
+            _bracketStyle.Dispose();
         }
         base.Dispose(disposing);
     }
